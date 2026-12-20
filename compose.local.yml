@@ -1,13 +1,14 @@
 # ローカル確認用の override。Traefik を外し、127.0.0.1 にだけ公開する。
 # .env は使わず、下の固定のテスト値で起動する（本番の秘密値をここに書かないこと）。
 #
-#   docker compose -p apppt-local -f compose.yml -f compose.local.yml up -d --build
+# ntfy はここには含めない。本番と同じく、共有 ntfy（../infra/ntfy/ のローカル版）に外部ネットワーク "ntfy" 経由で送る。
+# apppt の中に ntfy を持たせると、本番とネットワーク構成が変わり、共有 ntfy への移行（SPEC D13）を手元で確かめられないため。
+#
+#   # 先に共有 ntfy のローカル版を起動し、ユーザーとトークンを作る（../infra/ntfy/compose.local.yml の先頭のコメント）
+#   NTFY_TOKEN=tk_... docker compose -p apppt-local -f compose.yml -f compose.local.yml up -d --build
 #   curl http://127.0.0.1:18080/healthz
-#   # ntfy のユーザーとトークンは README の手順 2 と同じ（`docker compose` に上と同じ -p と -f を付ける）。
-#   # 得たトークンを渡して apppt だけ作り直す:
-#   NTFY_TOKEN=tk_... docker compose -p apppt-local -f compose.yml -f compose.local.yml up -d apppt
 #   # 一覧ページ: http://127.0.0.1:18080/v/viewtoken-local-0123456789abcd/
-#   # 片付け（ボリュームとビルドしたイメージも消す）:
+#   # 片付け（apppt のボリュームとビルドしたイメージも消す。共有 ntfy には触れない）:
 #   docker compose -p apppt-local -f compose.yml -f compose.local.yml down -v --rmi local
 #
 # -p で本番とは別のプロジェクト名にして、コンテナとボリュームが混ざらないようにする。
@@ -20,11 +21,8 @@ services:
       UPLOAD_TOKEN: uploadtoken-local-0123456789ab
       VIEW_TOKEN: viewtoken-local-0123456789abcd
       NTFY_TOKEN: ${NTFY_TOKEN:-}
-    networks: !override [internal]
+    networks: !override [ntfy]
     ports: ["127.0.0.1:18080:8080"]
-  ntfy:
-    networks: !override [internal]
-    ports: ["127.0.0.1:18081:80"]
 
 networks:
   traefik: !reset {}

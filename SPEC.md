@@ -28,6 +28,8 @@
 | D10 | Android 側の minSdk は 26（Android 8.0） | 所有者の手持ち端末に合わせる。`java.time` を使える |
 | D11 | 設定 SDK はこのリポジトリの `android/` に置き、各アプリは Gradle の composite build（`includeBuild`）で参照する | 新しい基盤（Maven リポジトリ）が要らない。Maven への公開は必要になったら足す |
 | D12 | 設定ファイルの形式は、言語に依存しない仕様として `docs/settings-format.md` に定める | Windows のアプリを対象にするかは未定だが、後から対象にしても困らないようにする |
+| D13 | ntfy は apppt の Compose に含めず、Unbox（個人用 Web メール）と共有する **独立した基盤**（`/home/keke/git/infra/ntfy/` の Compose）として動かす。apppt は外部ネットワーク `ntfy` に参加し、`http://ntfy:80` に送る（2026-12-20 所有者合意） | ntfy アプリは同じサーバーのトピックを1本の常時接続で受けるため、サーバーを1つにすれば通知元が増えても端末の電池負担が増えない。アプリどうしは直接つながず、共有するのは ntfy だけ。詳細は Unbox の SPEC 第8章「届け方」 |
+| D14 | ntfy のユーザーは役割ごとに分け、端末ごとには分けない：`publisher`（`apps-*` 書き込み、apppt）、`unbox`（`mail-*` 書き込み、Unbox）、`phone`（`apps-*` 読み取り、全端末）、`owner`（`apps-*` と `mail-*` 読み取り、持ち歩くスマホだけ）。ntfy アプリはサーバー1つにユーザー1人なので、メールを受ける端末は `phone` の代わりに `owner` を登録する（2026-12-20 所有者合意） | メールの差出人・件名を読めるのを `owner` の端末に限る。端末ごとのユーザーは約10台では管理の手間に見合わない |
 
 ### 外部前提：Android 開発者認証
 
@@ -71,9 +73,9 @@
 |---|---|
 | `main.go` | 配信サーバー本体（単一ファイル、標準ライブラリのみ） |
 | `Dockerfile` | distroless nonroot（UID 65532）。`/data` は名前付きボリューム |
-| `compose.yml` | apppt + ntfy。Traefik のラベル付き（ホスト名などは仮の値） |
-| `compose.local.yml` | ローカル確認用の override。Traefik を外し、テスト値で 127.0.0.1:18080（apppt）と 18081（ntfy）に公開する |
-| `ntfy/server.yml` | 認証必須（`deny-all`）、新規登録なし、添付機能なし |
+| `compose.yml` | apppt だけ。Traefik のラベル付き（ホスト名などは仮の値）。外部ネットワーク `traefik` と `ntfy` に参加する（D13） |
+| `compose.local.yml` | ローカル確認用の override。Traefik を外し、テスト値で 127.0.0.1:18080 に公開する。ntfy は含めず、共有 ntfy のローカル版（`infra/ntfy/compose.local.yml`、127.0.0.1:18081）に送る |
+| （`../infra/ntfy/`） | 共有の ntfy（このリポジトリの外。D13）。`server.yml` は認証必須（`deny-all`）、新規登録なし、キャッシュ 72 時間、添付機能なし。ユーザーの作り方と、旧構成（apppt の Compose 内の ntfy）からの移行手順はそこの README |
 | `.env.example` | 設定値の雛形 |
 | `publish.sh` | aapt2 で APK を読み取って公開。`APPPT_CERT_SHA256` で署名鍵を検査 |
 | `ci/release.yml` | `v*` タグで ビルド → 署名 → 公開 する Actions の例 |
@@ -113,6 +115,7 @@ $DATA_DIR/apps/{package}/{versionCode}/meta.json
 
 ### 5.6 ntfy の規約
 
+- ntfy は Unbox と共有する（D13）。apppt が使うトピックは `apps-*` だけで、`mail-*` は Unbox のもの。ユーザーと権限は D14。
 - トピック名は `apps-all`（全端末）と `apps-dev-{端末名}`（端末別）。権限は `apps-*` で一括付与する。
 - 発行は JSON 形式（`POST {NTFY_URL}/`）。項目は `topic`、`title`、`message`、`click`（DL URL）、`tags: ["package"]`、`actions`（「ダウンロード」と「一覧」の view アクション）。
 - 通知文の時刻表記は JST 固定。
@@ -126,6 +129,7 @@ $DATA_DIR/apps/{package}/{versionCode}/meta.json
 | `publish.sh` | 仮の aapt2 で確認済み |
 | Docker イメージのビルド、Compose での起動 | ローカル確認済み（Traefik を外した override で起動。名前付きボリュームに nonroot で書き込めること、`down`→`up` 後も版と ntfy ユーザーが残ることを確認。イメージは約 18 MB） |
 | 本物の ntfy への通知 | ローカルの ntfy コンテナで確認済み（README の user/access/token 手順、`phone` での受信、権限外の発行・購読・匿名購読が 403） |
+| 共有 ntfy（D13・D14） | ローカルで確認済み（2026-12-20）：旧構成のボリュームから `infra/ntfy/README.md` の移行手順で `ntfy-data` に複写し、ユーザー・トークン・キャッシュが引き継がれること、apppt が外部ネットワーク `ntfy` 経由で送れて `phone` と `owner` の両方で受信できること、`mail-*` を読めるのは `owner` だけ（他は 403）であること、`down -v` で `ntfy-data` が消えないこと。本番の移行は **未実施** |
 | Traefik 経由（TLS）での公開、端末での受信 | **未確認** |
 | 実機でのダウンロードとインストール | **未確認** |
 
@@ -139,7 +143,7 @@ $DATA_DIR/apps/{package}/{versionCode}/meta.json
 
 1. ~~`main_test.go` を追加：§4 の 1〜5 と 8、§5.3 の検証を `httptest` で網羅する。ntfy は `httptest.Server` で代用する。~~（完了。§4 の 6 と 9 も含む。7 の定数時間比較はテストで確かめられないので、コードで確認した）
 2. ~~Docker イメージのビルドと `docker compose up` の確認。名前付きボリュームに nonroot で書き込めるかも確認する。~~（完了。ローカルで確認）
-3. 本物の ntfy を使った結合確認（`ntfy user/access/token` の手順が README どおりに通るか）。ローカルのコンテナでは確認済み。残りは本番の Traefik 配下で、外部の URL から通知・購読できるかの確認。
+3. 本物の ntfy を使った結合確認（`ntfy user/access/token` の手順が README どおりに通るか）。ローカルのコンテナでは確認済み。残りは本番の Traefik 配下で、外部の URL から通知・購読できるかの確認。その前に、本番の ntfy を共有の Compose（D13）に移す（手順は `../infra/ntfy/README.md` の「apppt の Compose からの移行」。ユーザーとトークンはボリュームごと引き継ぐので、`NTFY_TOKEN` と端末の登録は変わらない）。
 4. 実機1台で「通知 → DL → インストール → 上書き更新」を確認し、結果を README に反映する。
 5. （任意）サーバー側で APK を検証する：AndroidManifest のバイナリ XML から package と versionCode を読み、申告と一致しなければ 400。依存を増やすなら D7 に従って理由を書く。
 
@@ -293,7 +297,7 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 1. ~~自作アプリのパッケージ名の接頭辞と、ハブアプリのパッケージ名~~ → D9（2026-12-20 決定）。既存の自作アプリのパッケージ名は変えない。
 2. ~~minSdk~~ → D10（26）。
 3. Windows 用の自作アプリ（Rust 製など）も設定同期の対象にするか：**未定**。形式だけは言語に依存しない仕様として独立させた（D12）。対象にするなら Rust のクライアントを別に作る。
-4. 端末ごとに ntfy の購読ユーザーを分けるか（現状は共通の `phone` ユーザー）。
+4. ~~端末ごとに ntfy の購読ユーザーを分けるか~~ → D14（分けない。役割ごとに `phone` と `owner`）。
 5. 設定 API を apppt に同居させるか、別サービスにするか（現案は同居）。
 6. ~~設定 SDK の配布方法~~ → D11（このリポジトリ＋composite build）。
 
@@ -325,3 +329,4 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 - 2026-12-20：§8 の 1・2・6 を所有者が決定し D9〜D11 とした。3 は未定のまま、形式を `docs/settings-format.md` に独立させた（D12）。§6.4 を確定版の API に書き直した。スコープの宣言は、明示的なキー定義ではなくアノテーション（`@SerialInfo`）を選んだ。データクラスの宣言とスコープが1か所にまとまり、`@SerialInfo` ならリフレクションも追加の依存も要らないため。
 - 2026-12-20：Phase 2 の設定 SDK を `android/settings` に実装し、ユニットテストの完了条件（§6.5 の1つ目）を満たした。残りは実アプリへの組み込み。
 - 2026-12-20：設定 SDK を Android ライブラリから Kotlin/JVM ライブラリに変えた（composite build で AGP の版が衝突するため。§6.4.1）。Context を使わない `AppSettings.create(file, ...)` を公開した。KkpNovelViewer に組み込んだ。
+- 2026-12-20：ntfy を Unbox と共有する独立した基盤にした（D13）。`compose.yml` から ntfy を外し、外部ネットワーク `ntfy` に参加するだけにした。`ntfy/server.yml` は `../infra/ntfy/` に移した。`compose.local.yml` からも ntfy を外した（ローカルでも本番と同じく共有 ntfy に送る形で確かめるため）。§8 の 4 を所有者が決定し D14 とした（ユーザーは役割ごとに `publisher`・`unbox`・`phone`・`owner`）。

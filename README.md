@@ -9,12 +9,15 @@ CI / publish.sh ──APK──▶ apppt ──通知──▶ ntfy ──▶ �
                            └──── 期限付き署名URLでDL ◀─────┘
 ```
 
+ntfy は Unbox（個人用 Web メール）と共有する独立した基盤で、このリポジトリの外（`~/git/infra/ntfy/`）にある（SPEC D13）。
+apppt は外部ネットワーク `ntfy` に参加して `http://ntfy:80` に送るだけ。
+
 | ファイル | 役割 |
 |---|---|
 | `main.go` | 配信サーバー（Go 標準ライブラリのみ） |
-| `Dockerfile` / `compose.yml` | apppt + ntfy を既存 Traefik の配下で動かす |
-| `compose.local.yml` | Traefik なしで手元で動かす確認用（使い方はファイル先頭のコメント） |
-| `ntfy/server.yml` | ntfy 設定（認証必須・新規登録なし） |
+| `Dockerfile` / `compose.yml` | apppt を既存 Traefik の配下で動かす。外部ネットワーク `ntfy` で共有の ntfy に送る |
+| `compose.local.yml` | Traefik なしで手元で動かす確認用（使い方はファイル先頭のコメント）。共有 ntfy のローカル版に送る |
+| （`~/git/infra/ntfy/`） | 共有の ntfy（compose.yml、server.yml、README）。認証必須・新規登録なし・キャッシュ 72 時間 |
 | `.env.example` | 秘密値と各種設定 |
 | `publish.sh` | APK を読んで公開＋通知（手元でも CI でも） |
 | `ci/release.yml` | タグ push で ビルド→署名→公開 する Actions 例 |
@@ -36,37 +39,41 @@ CI / publish.sh ──APK──▶ apppt ──通知──▶ ntfy ──▶ �
 
 ## セットアップ
 
-### 1. サーバー
+### 1. 共有の ntfy
 
-```sh
-cp .env.example .env      # 秘密値を埋める（NTFY_TOKEN は手順 2 の後で）
-# compose.yml のホスト名・Traefik のネットワーク名・certresolver 名を環境に合わせる
-# ntfy/server.yml の base-url も合わせる
-docker compose up -d --build
-```
+先に `~/git/infra/ntfy/` の ntfy を起動しておく（手順はそこの README の「1. 初めて立てる場合」）。外部ネットワーク `ntfy` もそこで作る。
+
+**旧構成（この Compose の中に ntfy があった版）から更新する場合** は、`git pull` の前に `~/git/infra/ntfy/README.md` の
+「2. apppt の Compose からの移行」に従う。ntfy のユーザーとトークンは旧ボリューム（`apppt_ntfy-data`）にあるので、
+移行が終わるまで **`docker compose down -v` をしない**（ユーザー・トークン・APK がすべて消える）。
 
 ### 2. ntfy のユーザーとトピック権限
 
 トピック名は `apps-all`（全端末）と `apps-dev-<端末名>`（端末別）に統一する。`apps-*` で一括で権限を付けられる。
+ユーザーは役割ごとに分け、端末ごとには分けない（SPEC D14）。作り方は `~/git/infra/ntfy/README.md` の「3. ユーザーとトピック権限」。
+
+| ユーザー | 権限 | 使う場所 |
+|---|---|---|
+| `publisher` | `apps-*` 書き込みのみ | apppt（トークンを `.env` の `NTFY_TOKEN` に） |
+| `phone` | `apps-*` 読み取りのみ | 全端末（`owner` の端末を除く） |
+| `unbox` | `mail-*` 書き込みのみ | Unbox（Unbox 用のトークン） |
+| `owner` | `apps-*` と `mail-*` 読み取りのみ | 持ち歩くスマホだけ |
+
+ntfy アプリはサーバー1つにユーザーを1人しか登録できないので、メールも受ける端末は `phone` の代わりに `owner` を登録する。
+`owner` は `apps-*` も読めるので、配布の通知はその端末にも届く。
+
+### 3. サーバー
 
 ```sh
-# 発行用（apppt が使う）
-docker compose exec ntfy ntfy user add publisher          # パスワードを聞かれる
-docker compose exec ntfy ntfy access publisher 'apps-*' write-only
-docker compose exec ntfy ntfy token add publisher         # 出てきた tk_... を .env の NTFY_TOKEN に
-# 購読用（端末が使う）
-docker compose exec ntfy ntfy user add phone
-docker compose exec ntfy ntfy access phone 'apps-*' read-only
-
-docker compose up -d       # NTFY_TOKEN を反映
+cp .env.example .env      # 秘密値を埋める。NTFY_TOKEN は手順 2 の publisher のトークン
+# compose.yml のホスト名・Traefik のネットワーク名・certresolver 名を環境に合わせる
+docker compose up -d --build
 ```
 
-端末ごとに購読ユーザーを分けたい場合は `phone-pixel7` などを作り、`apps-all` と自分の `apps-dev-pixel7` だけ read-only にする。
-
-### 3. 端末（1台ずつ、最初の1回だけ）
+### 4. 端末（1台ずつ、最初の1回だけ）
 
 1. ntfy アプリを入れる（F-Droid 版か Play 版）。
-2. 設定 → ユーザー管理 で `https://ntfy.example.net` に `phone` ユーザーを登録。
+2. 設定 → ユーザー管理 で `https://ntfy.example.net` に `phone` ユーザーを登録（持ち歩くスマホは `owner`。手順 2 の表）。
 3. 「＋」→「別のサーバーを使用」で `apps-all` と `apps-dev-<この端末>` を購読。
 4. ntfy をバッテリー最適化の対象外にする（自前サーバーは常時接続で受信するため）。
 5. ブラウザで `https://apps.example.net/v/<VIEW_TOKEN>/` を開いてブックマーク／ホーム画面に追加。

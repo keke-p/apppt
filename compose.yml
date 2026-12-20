@@ -1,7 +1,7 @@
 # 既存の Traefik にぶら下げる前提。
 # - ネットワーク名 "traefik"、certresolver 名 "le"、ホスト名は手元の環境に合わせて変えてください。
-# - ntfy の購読は端末から常時接続になるため、ntfy 側もインターネットから届く必要があります
-#   （WireGuard 常時接続の端末だけなら、両方 VPN の内側に置いても構いません）。
+# - ntfy は Unbox と共有の独立した Compose（../infra/ntfy/）で動かす（SPEC D13）。先にそちらを起動して、
+#   外部ネットワーク "ntfy" を作っておくこと。apppt はそのネットワーク経由で http://ntfy:80 に送る。
 services:
   apppt:
     build: .
@@ -9,11 +9,10 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      NTFY_URL: http://ntfy:80            # コンテナ間は内部通信
+      NTFY_URL: http://ntfy:80            # 共有 ntfy へ、外部ネットワーク "ntfy" 経由で
     volumes:
       - apppt-data:/data
-    networks: [traefik, internal]
-    depends_on: [ntfy]
+    networks: [traefik, ntfy]
     labels:
       - traefik.enable=true
       - traefik.docker.network=traefik
@@ -29,29 +28,12 @@ services:
       # - traefik.http.middlewares.apppt-lan.ipallowlist.sourcerange=192.168.0.0/16,10.0.0.0/8
       # - traefik.http.routers.apppt-api.service=apppt
 
-  ntfy:
-    image: binwiederhier/ntfy:latest
-    restart: unless-stopped
-    command: serve
-    environment:
-      TZ: Asia/Tokyo
-    volumes:
-      - ./ntfy/server.yml:/etc/ntfy/server.yml:ro
-      - ntfy-data:/var/lib/ntfy
-    networks: [traefik, internal]
-    labels:
-      - traefik.enable=true
-      - traefik.docker.network=traefik
-      - traefik.http.routers.ntfy.rule=Host(`ntfy.example.net`)
-      - traefik.http.routers.ntfy.entrypoints=websecure
-      - traefik.http.routers.ntfy.tls.certresolver=le
-      - traefik.http.services.ntfy.loadbalancer.server.port=80
-
 volumes:
   apppt-data:
-  ntfy-data:
 
 networks:
   traefik:
     external: true
-  internal:
+  ntfy:
+    external: true
+    name: ntfy

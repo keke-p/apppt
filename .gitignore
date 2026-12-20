@@ -1,5 +1,5 @@
 .env
 *.jks
 *.keystore
-/appdist
+/apppt
 /data/

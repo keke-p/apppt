@@ -1,10 +1,10 @@
-# appdist — 個人用 Android アプリ配布サーバー
+# apppt — 個人用 Android アプリ配布サーバー
 
 自作アプリの APK を置き、ntfy で端末に「新しい版が出た」と通知する。
 端末は通知をタップしてブラウザでダウンロードし、手動でインストールする。
 
 ```
-CI / publish.sh ──APK──▶ appdist ──通知──▶ ntfy ──▶ 各端末の ntfy アプリ
+CI / publish.sh ──APK──▶ apppt ──通知──▶ ntfy ──▶ 各端末の ntfy アプリ
                            ▲                              │ タップ
                            └──── 期限付き署名URLでDL ◀─────┘
 ```
@@ -12,7 +12,7 @@ CI / publish.sh ──APK──▶ appdist ──通知──▶ ntfy ──▶ 
 | ファイル | 役割 |
 |---|---|
 | `main.go` | 配信サーバー（Go 標準ライブラリのみ） |
-| `Dockerfile` / `compose.yml` | appdist + ntfy を既存 Traefik の配下で動かす |
+| `Dockerfile` / `compose.yml` | apppt + ntfy を既存 Traefik の配下で動かす |
 | `compose.local.yml` | Traefik なしで手元で動かす確認用（使い方はファイル先頭のコメント） |
 | `ntfy/server.yml` | ntfy 設定（認証必須・新規登録なし） |
 | `.env.example` | 秘密値と各種設定 |
@@ -48,7 +48,7 @@ docker compose up -d --build
 トピック名は `apps-all`（全端末）と `apps-dev-<端末名>`（端末別）に統一する。`apps-*` で一括で権限を付けられる。
 
 ```sh
-# 発行用（appdist が使う）
+# 発行用（apppt が使う）
 docker compose exec ntfy ntfy user add publisher          # パスワードを聞かれる
 docker compose exec ntfy ntfy access publisher 'apps-*' write-only
 docker compose exec ntfy ntfy token add publisher         # 出てきた tk_... を .env の NTFY_TOKEN に
@@ -95,7 +95,7 @@ android {
 `publish.sh` を各リポジトリの `ci/` にコピーし、`ci/release.yml` を `.github/workflows/`（Forgejo は `.forgejo/workflows/`）に置く。
 `versionCode` はリリースごとに必ず上げる。
 
-`APPDIST_CERT_SHA256` には次で得た値を入れておくと、debug 鍵で署名した APK の誤配布をスクリプトが止める:
+`APPPT_CERT_SHA256` には次で得た値を入れておくと、debug 鍵で署名した APK の誤配布をスクリプトが止める:
 
 ```sh
 keytool -list -v -keystore release.jks -alias <alias> | grep 'SHA256:'
@@ -105,14 +105,14 @@ keytool -list -v -keystore release.jks -alias <alias> | grep 'SHA256:'
 
 ```sh
 # 手元から公開（全端末へ通知）
-APPDIST_URL=https://apps.example.net APPDIST_UPLOAD_TOKEN=... \
+APPPT_URL=https://apps.example.net APPPT_UPLOAD_TOKEN=... \
   ./publish.sh app-release.apk "- ルビ表示を修正"
 
 # 特定の端末だけ（テスト配布）
 ./publish.sh app-release.apk "検証版" apps-dev-pixel7
 
 # 通知せずに置くだけ（一覧ページには出る）
-APPDIST_NOTIFY=false ./publish.sh app-release.apk
+APPPT_NOTIFY=false ./publish.sh app-release.apk
 ```
 
 CI では `v1.4.0` のようなタグを push するだけ。端末別に送りたいときは workflow_dispatch の `topics` に指定する。

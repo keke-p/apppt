@@ -1,11 +1,11 @@
 # 各アプリのリポジトリに .github/workflows/release.yml（Forgejo なら .forgejo/workflows/）として置く。
-# v* のタグを push すると、リリースビルド → 署名 → appdist へ公開 → ntfy 通知 まで流れる。
+# v* のタグを push すると、リリースビルド → 署名 → apppt へ公開 → ntfy 通知 まで流れる。
 #
 # 必要なシークレット:
 #   RELEASE_KEYSTORE_B64  : keystore を base64 にしたもの（base64 -w0 release.jks）
 #   RELEASE_STORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD
-#   APPDIST_URL / APPDIST_UPLOAD_TOKEN
-#   APPDIST_CERT_SHA256   : 任意（リリース鍵以外で署名された APK の誤配布防止）
+#   APPPT_URL / APPPT_UPLOAD_TOKEN
+#   APPPT_CERT_SHA256   : 任意（リリース鍵以外で署名された APK の誤配布防止）
 name: release
 on:
   push:
@@ -53,11 +53,11 @@ jobs:
             echo '__EOF__'
           } >> "$GITHUB_OUTPUT"
 
-      - name: Publish to appdist
+      - name: Publish to apppt
         env:
-          APPDIST_URL: ${{ secrets.APPDIST_URL }}
-          APPDIST_UPLOAD_TOKEN: ${{ secrets.APPDIST_UPLOAD_TOKEN }}
-          APPDIST_CERT_SHA256: ${{ secrets.APPDIST_CERT_SHA256 }}
+          APPPT_URL: ${{ secrets.APPPT_URL }}
+          APPPT_UPLOAD_TOKEN: ${{ secrets.APPPT_UPLOAD_TOKEN }}
+          APPPT_CERT_SHA256: ${{ secrets.APPPT_CERT_SHA256 }}
           # コミット件名などは env 経由で渡す（run に直接展開するとシェル注入になる）
           CHANGELOG: ${{ steps.log.outputs.text }}
           TOPICS: ${{ inputs.topics }}

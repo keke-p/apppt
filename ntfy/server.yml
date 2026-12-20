@@ -13,4 +13,4 @@ auth-default-access: "deny-all"
 enable-signup: false
 enable-login: true
 
-# APK は appdist から配るので、ntfy の添付機能（attachment-cache-dir）は設定しない＝無効のまま
+# APK は apppt から配るので、ntfy の添付機能（attachment-cache-dir）は設定しない＝無効のまま

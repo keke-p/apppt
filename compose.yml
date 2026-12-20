@@ -3,31 +3,31 @@
 # - ntfy の購読は端末から常時接続になるため、ntfy 側もインターネットから届く必要があります
 #   （WireGuard 常時接続の端末だけなら、両方 VPN の内側に置いても構いません）。
 services:
-  appdist:
+  apppt:
     build: .
-    image: appdist:latest
+    image: apppt:latest
     restart: unless-stopped
     env_file: .env
     environment:
       NTFY_URL: http://ntfy:80            # コンテナ間は内部通信
     volumes:
-      - appdist-data:/data
+      - apppt-data:/data
     networks: [traefik, internal]
     depends_on: [ntfy]
     labels:
       - traefik.enable=true
       - traefik.docker.network=traefik
-      - traefik.http.routers.appdist.rule=Host(`apps.example.net`)
-      - traefik.http.routers.appdist.entrypoints=websecure
-      - traefik.http.routers.appdist.tls.certresolver=le
-      - traefik.http.services.appdist.loadbalancer.server.port=8080
+      - traefik.http.routers.apppt.rule=Host(`apps.example.net`)
+      - traefik.http.routers.apppt.entrypoints=websecure
+      - traefik.http.routers.apppt.tls.certresolver=le
+      - traefik.http.services.apppt.loadbalancer.server.port=8080
       # アップロード API を自宅/VPN からだけ受け付けたい場合（CI がセルフホストランナーなら推奨）:
-      # - traefik.http.routers.appdist-api.rule=Host(`apps.example.net`) && PathPrefix(`/api/`)
-      # - traefik.http.routers.appdist-api.entrypoints=websecure
-      # - traefik.http.routers.appdist-api.tls.certresolver=le
-      # - traefik.http.routers.appdist-api.middlewares=appdist-lan
-      # - traefik.http.middlewares.appdist-lan.ipallowlist.sourcerange=192.168.0.0/16,10.0.0.0/8
-      # - traefik.http.routers.appdist-api.service=appdist
+      # - traefik.http.routers.apppt-api.rule=Host(`apps.example.net`) && PathPrefix(`/api/`)
+      # - traefik.http.routers.apppt-api.entrypoints=websecure
+      # - traefik.http.routers.apppt-api.tls.certresolver=le
+      # - traefik.http.routers.apppt-api.middlewares=apppt-lan
+      # - traefik.http.middlewares.apppt-lan.ipallowlist.sourcerange=192.168.0.0/16,10.0.0.0/8
+      # - traefik.http.routers.apppt-api.service=apppt
 
   ntfy:
     image: binwiederhier/ntfy:latest
@@ -48,7 +48,7 @@ services:
       - traefik.http.services.ntfy.loadbalancer.server.port=80
 
 volumes:
-  appdist-data:
+  apppt-data:
   ntfy-data:
 
 networks:

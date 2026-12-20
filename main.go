@@ -1,4 +1,4 @@
-// appdist: 個人用 Android アプリ配布サーバー
+// apppt: 個人用 Android アプリ配布サーバー
 //
 // - POST /api/upload        : APK をアップロードし、ntfy へ通知（Bearer UPLOAD_TOKEN）
 // - GET  /dl/{pkg}/{code}   : 期限付き署名 URL で APK を配信（?exp=...&sig=...）
@@ -83,7 +83,7 @@ func main() {
 	}
 	s := newServer(cfg)
 
-	log.Printf("appdist listening on %s (base %s)", cfg.Listen, cfg.PublicBaseURL)
+	log.Printf("apppt listening on %s (base %s)", cfg.Listen, cfg.PublicBaseURL)
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           logRequests(s.routes()),

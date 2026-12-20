@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# APK を appdist にアップロードして通知する。手元でも CI でも使える。
+# APK を apppt にアップロードして通知する。手元でも CI でも使える。
 #
 #   publish.sh <app.apk> [changelog] [topics]
 #
@@ -8,18 +8,18 @@
 #               例: apps-dev-pixel7,apps-dev-iqoo
 #
 # 環境変数:
-#   APPDIST_URL           例: https://apps.example.net         （必須）
-#   APPDIST_UPLOAD_TOKEN  サーバーの UPLOAD_TOKEN               （必須）
-#   APPDIST_CERT_SHA256   リリース鍵の証明書 SHA-256（任意。設定すると、
+#   APPPT_URL           例: https://apps.example.net         （必須）
+#   APPPT_UPLOAD_TOKEN  サーバーの UPLOAD_TOKEN               （必須）
+#   APPPT_CERT_SHA256   リリース鍵の証明書 SHA-256（任意。設定すると、
 #                         debug 鍵などで署名された APK の誤配布を止める）
-#   APPDIST_NOTIFY=false  通知せずにアップロードだけする
+#   APPPT_NOTIFY=false  通知せずにアップロードだけする
 set -euo pipefail
 
 apk=${1:?usage: publish.sh <app.apk> [changelog] [topics]}
 changelog=${2:-}
 topics=${3:-}
-: "${APPDIST_URL:?APPDIST_URL is required}"
-: "${APPDIST_UPLOAD_TOKEN:?APPDIST_UPLOAD_TOKEN is required}"
+: "${APPPT_URL:?APPPT_URL is required}"
+: "${APPPT_UPLOAD_TOKEN:?APPPT_UPLOAD_TOKEN is required}"
 
 find_tool() { # build-tools の中から最新のものを探す
   local name=$1
@@ -40,10 +40,10 @@ vname=$(sed -nE "s/^package: .*versionName='([^']*)'.*/\1/p" <<<"$badging")
 label=$(sed -nE "s/^application-label:'(.*)'$/\1/p" <<<"$badging" | head -1)
 [[ -n $pkg && -n $vcode && -n $vname ]] || { echo "error: failed to read package/version from $apk" >&2; exit 1; }
 
-if [[ -n ${APPDIST_CERT_SHA256:-} ]]; then
+if [[ -n ${APPPT_CERT_SHA256:-} ]]; then
   apksigner=$(find_tool apksigner)
   certs=$("$apksigner" verify --print-certs "$apk" | sed -nE 's/.*certificate SHA-256 digest: ([0-9a-f]+).*/\1/p')
-  want=$(tr -d ': ' <<<"$APPDIST_CERT_SHA256" | tr 'A-F' 'a-f')
+  want=$(tr -d ': ' <<<"$APPPT_CERT_SHA256" | tr 'A-F' 'a-f')
   grep -qx "$want" <<<"$certs" || { echo "error: APK is not signed with the release key" >&2; echo "$certs" >&2; exit 1; }
 fi
 
@@ -55,10 +55,10 @@ args=(-F "apk=@${apk};type=application/vnd.android.package-archive"
       --form-string "label=$label"
       --form-string "changelog=$changelog")
 [[ -n $topics ]] && args+=(--form-string "topics=$topics")
-[[ ${APPDIST_NOTIFY:-true} == false ]] && args+=(--form-string "notify=false")
+[[ ${APPPT_NOTIFY:-true} == false ]] && args+=(--form-string "notify=false")
 
 curl --fail-with-body -sS \
-  -H "Authorization: Bearer $APPDIST_UPLOAD_TOKEN" \
+  -H "Authorization: Bearer $APPPT_UPLOAD_TOKEN" \
   "${args[@]}" \
-  "${APPDIST_URL%/}/api/upload"
+  "${APPPT_URL%/}/api/upload"
 echo

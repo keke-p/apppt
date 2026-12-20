@@ -1,4 +1,4 @@
-# SPEC: 個人用アプリ配布・設定同期プラットフォーム
+# SPEC: apppt — 個人用アプリ配布・設定同期プラットフォーム
 
 このファイルは、このリポジトリで開発を続けるエージェント（Claude Code）と人間のための仕様書。
 作業前に必ず全体を読み、決定事項（§2）と不変条件（§4）に反する変更をしないこと。
@@ -18,7 +18,7 @@
 |---|---|---|
 | D1 | 配布は **通知 → ブラウザでダウンロード → 手動インストール**。自動更新・サイレントインストールはしない | 所有者の要件。PackageInstaller / Device Owner / Shizuku は不要 |
 | D2 | 通知は自前ホストの **ntfy**。FCM / Firebase は使わない | Google 依存を避け、curl 1行で送れる |
-| D3 | APK は appdist から **HMAC-SHA256 の期限付き署名 URL** で配る | URL 漏えい時の被害を期限で限定する |
+| D3 | APK は apppt から **HMAC-SHA256 の期限付き署名 URL** で配る | URL 漏えい時の被害を期限で限定する |
 | D4 | 自作アプリは **すべて同一のリリース鍵** で署名する | 上書き更新の前提。設定共有の signature 権限の前提。開発者認証の登録単位 |
 | D5 | 設定同期は端末ごとに1本の **ハブアプリ** が担い、各アプリは signature 権限付き ContentProvider 経由で読み書きする | 端末登録と認証を1か所に集め、各アプリにネットワーク処理を持たせない |
 | D6 | 設定ファイルのインポート/エクスポートは、サーバーなしでも動く **最小単位** として先に作る | 移行・バックアップ・ダウングレード時の退避に単独で使える |
@@ -36,12 +36,12 @@
 ## 3. 全体構成
 
 ```
-[CI / publish.sh] --APK--> [appdist] --通知--> [ntfy] --> 各端末の ntfy アプリ
+[CI / publish.sh] --APK--> [apppt] --通知--> [ntfy] --> 各端末の ntfy アプリ
                                ^                               | タップ
                                +---- 期限付き署名URLでDL <-----+
 
 （Phase 3 以降）
-[ハブアプリ] <--設定同期/端末登録--> [appdist の設定API]
+[ハブアプリ] <--設定同期/端末登録--> [apppt の設定API]
      |
      +-- ContentProvider（signature 権限）--> [各自作アプリ（設定SDK組み込み）]
 ```
@@ -67,11 +67,11 @@
 |---|---|
 | `main.go` | 配信サーバー本体（単一ファイル、標準ライブラリのみ） |
 | `Dockerfile` | distroless nonroot（UID 65532）。`/data` は名前付きボリューム |
-| `compose.yml` | appdist + ntfy。Traefik のラベル付き（ホスト名などは仮の値） |
-| `compose.local.yml` | ローカル確認用の override。Traefik を外し、テスト値で 127.0.0.1:18080（appdist）と 18081（ntfy）に公開する |
+| `compose.yml` | apppt + ntfy。Traefik のラベル付き（ホスト名などは仮の値） |
+| `compose.local.yml` | ローカル確認用の override。Traefik を外し、テスト値で 127.0.0.1:18080（apppt）と 18081（ntfy）に公開する |
 | `ntfy/server.yml` | 認証必須（`deny-all`）、新規登録なし、添付機能なし |
 | `.env.example` | 設定値の雛形 |
-| `publish.sh` | aapt2 で APK を読み取って公開。`APPDIST_CERT_SHA256` で署名鍵を検査 |
+| `publish.sh` | aapt2 で APK を読み取って公開。`APPPT_CERT_SHA256` で署名鍵を検査 |
 | `ci/release.yml` | `v*` タグで ビルド → 署名 → 公開 する Actions の例 |
 | `README.md` | 運用手順（セットアップ、ntfy ユーザー、端末の初期設定） |
 
@@ -163,7 +163,7 @@ $DATA_DIR/apps/{package}/{versionCode}/meta.json
 
 ```json
 {
-  "format": "appdist-settings",
+  "format": "apppt-settings",
   "formatVersion": 1,
   "app": "net.example.viewer",
   "schemaVersion": 3,
@@ -176,7 +176,7 @@ $DATA_DIR/apps/{package}/{versionCode}/meta.json
 }
 ```
 
-- 拡張子は `.appdist.json`、MIME は `application/json`。
+- 拡張子は `.apppt.json`、MIME は `application/json`。
 - インポート時の規則：
   - `app` が一致しなければ拒否する。
   - `schemaVersion` が古ければ SDK の移行処理を順に適用する。
@@ -221,7 +221,7 @@ settings.importFrom(uri, includeDevice = false): ImportResult
 
 ## 7. Phase 3：設定同期（設定 API ＋ハブアプリ）
 
-### 7.1 サーバー（appdist に追加）
+### 7.1 サーバー（apppt に追加）
 
 - 保存先を SQLite に移す（APK 本体はファイルのまま）。純 Go のドライバ（例：`modernc.org/sqlite`）の追加を想定。D7 に従い理由を記録する。
 - テーブル案：
@@ -254,7 +254,7 @@ settings.importFrom(uri, includeDevice = false): ImportResult
 - 権限：`{ハブのパッケージ名}.permission.SETTINGS`（`protectionLevel="signature"`）。
   - **SDK 側のマニフェストにも同じ `<permission>` を宣言する**。どのアプリが先に入っても権限が成立するようにするため（同じ鍵なので重複宣言できる）。
 - 版の表示：自作アプリのパッケージ名を `<queries>` に列挙し、インストール済みと最新の versionCode を並べる。古いものには DL リンクを出す（インストールは手動。D1）。
-- ハブ自身も appdist で配布する。
+- ハブ自身も apppt で配布する。
 
 ### 7.3 SDK のハブ連携
 
@@ -274,7 +274,7 @@ settings.importFrom(uri, includeDevice = false): ImportResult
 2. minSdk（手持ち端末の最も古い Android バージョンで決める）。
 3. Windows 用の自作アプリ（Rust 製など）も設定同期の対象にするか。対象にするなら、§6.3 のファイル形式を言語に依存しない仕様として独立させ、Rust のクライアントを別に作る。
 4. 端末ごとに ntfy の購読ユーザーを分けるか（現状は共通の `phone` ユーザー）。
-5. 設定 API を appdist に同居させるか、別サービスにするか（現案は同居）。
+5. 設定 API を apppt に同居させるか、別サービスにするか（現案は同居）。
 6. 設定 SDK の配布方法：自前の Maven リポジトリ（Forgejo / GitHub Packages）か、各アプリから Git の submodule や composite build で参照するか。
 
 ## 9. 開発の進め方（エージェント向け）
@@ -284,7 +284,7 @@ settings.importFrom(uri, includeDevice = false): ImportResult
 - ローカルでの起動例：
 
   ```sh
-  DATA_DIR=/tmp/appdist LISTEN=127.0.0.1:8088 PUBLIC_BASE_URL=http://127.0.0.1:8088 \
+  DATA_DIR=/tmp/apppt LISTEN=127.0.0.1:8088 PUBLIC_BASE_URL=http://127.0.0.1:8088 \
   SIGNING_KEY=$(head -c32 /dev/urandom | base64) \
   UPLOAD_TOKEN=uploadtoken-0123456789abcdef VIEW_TOKEN=viewtoken-0123456789abcdefgh \
   go run .
@@ -296,7 +296,8 @@ settings.importFrom(uri, includeDevice = false): ImportResult
 
 ### 変更履歴
 
-- 2026-12-20：初版。Phase 1 の実装（appdist、ntfy、publish.sh、CI の例）に合わせて作成。
+- 2026-12-20：初版。Phase 1 の実装（apppt、ntfy、publish.sh、CI の例）に合わせて作成。
 - 2026-12-20：§5.8-1 完了。`main_test.go` を追加し、テストのために `main.go` のサーバー組み立てを `newServer` / `routes` に切り出した（挙動の変更なし）。
 - 2026-12-20：§4-8 に合わせ、`meta.json` の fsync と、rename 前後のディレクトリの fsync を追加。§5.8-2 をローカルで確認し、§5.8-3 のうちローカルの ntfy での確認を済ませた。
 - 2026-12-20：ローカル確認用の `compose.local.yml` を追加。
+- 2026-12-20：名称を apppt に統一（旧称 appdist）。Go モジュール名、バイナリ名、Compose のサービス名とボリューム名、Traefik のルーター名、`publish.sh` と CI の環境変数（`APPDIST_*` → `APPPT_*`）、§6.3 の形式名（`apppt-settings`）と拡張子（`.apppt.json`）を変更。§6.3 は未実装のため既存ファイルへの影響はない。

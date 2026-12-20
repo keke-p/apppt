@@ -18,6 +18,8 @@ CI / publish.sh ──APK──▶ apppt ──通知──▶ ntfy ──▶ �
 | `.env.example` | 秘密値と各種設定 |
 | `publish.sh` | APK を読んで公開＋通知（手元でも CI でも） |
 | `ci/release.yml` | タグ push で ビルド→署名→公開 する Actions 例 |
+| `android/settings/` | 自作アプリに組み込む設定 SDK（設定の保存・書き出し・取り込み）。[README](android/settings/README.md) |
+| `docs/settings-format.md` | 設定ファイル（`.apppt.json`）の形式 |
 
 ## エンドポイント
 

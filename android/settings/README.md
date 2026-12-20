@@ -1,0 +1,130 @@
+# apppt 設定 SDK（`net.hasumi.apppt:settings`）
+
+自作アプリの設定をデータクラスで宣言し、端末内に保存し、設定ファイル（`.apppt.json`）へ書き出し・取り込みする。
+サーバーやハブアプリがなくても単独で動く。ファイル形式は [docs/settings-format.md](../../docs/settings-format.md)、設計は [SPEC.md](../../SPEC.md) §6。
+
+## 組み込み
+
+前提：minSdk 26 以上、Kotlin 2.1 以上（2.2 以上を推奨）、`jvmTarget` 17 以上。
+
+1. apppt リポジトリを、アプリのリポジトリと同じ階層に置く（CI では submodule などで取得する）。
+
+2. `settings.gradle.kts`：
+
+   ```kotlin
+   includeBuild("../apppt/android")
+   ```
+
+3. `app/build.gradle.kts`：
+
+   ```kotlin
+   plugins {
+       // アプリの Kotlin と同じ版
+       id("org.jetbrains.kotlin.plugin.serialization") version "<Kotlin の版>"
+   }
+   dependencies {
+       implementation("net.hasumi.apppt:settings")  // 版は書かない（composite build が置き換える）
+   }
+   ```
+
+## 使い方
+
+```kotlin
+@Serializable
+data class ViewerSettings(
+    @Synced val fontSizeSp: Int = 16,              // 全端末で同じにする
+    @Synced val vertical: Boolean = true,
+    @DeviceLocal val lastOpenedDir: String? = null, // 端末ごと（取り込みは既定で無視）
+    @Secret val apiToken: String? = null,           // 書き出さない
+)
+
+// Application で1回だけ作り、シングルトンとして持つ
+val settings = AppSettings.create(
+    context,
+    schemaVersion = 1,
+    default = ViewerSettings(),
+)
+
+settings.flow.collect { render(it) }               // Flow<ViewerSettings>
+settings.update { it.copy(fontSizeSp = 18) }
+```
+
+- プロパティごとに `@Synced` / `@DeviceLocal` / `@Secret` のどれか1つを **必ず** 付ける。付け忘れると `create` が例外を投げる。
+- キー名はプロパティ名（`@SerialName` があればそれ）。
+- `applicationIdSuffix`（`.debug` など）を使うアプリは、`appId = "元のパッケージ名"` を渡す。渡さないと、debug 版と release 版で設定ファイルをやり取りできない。
+
+### 書き出しと取り込み（SAF）
+
+```kotlin
+val exportDoc = registerForActivityResult(ActivityResultContracts.CreateDocument(AppSettings.MIME_TYPE)) { uri ->
+    if (uri != null) lifecycleScope.launch { settings.exportTo(uri) }
+}
+val importDoc = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    if (uri != null) lifecycleScope.launch {
+        when (val r = settings.importFrom(uri)) {
+            is ImportResult.Success -> toast("${r.applied.size} 件を取り込みました")
+            is ImportResult.Rejected -> toast(
+                when (r.reason) {
+                    RejectReason.SCHEMA_TOO_NEW, RejectReason.UNSUPPORTED_FORMAT_VERSION -> "アプリを更新してください"
+                    RejectReason.APP_MISMATCH -> "別のアプリの設定ファイルです"
+                    else -> "設定ファイルを読めませんでした"
+                }
+            )
+        }
+    }
+}
+
+exportDoc.launch(settings.suggestedFileName())     // 例：viewer-20261220-1430.apppt.json
+// ファイルマネージャーによっては .apppt.json を octet-stream として扱うので両方渡す
+importDoc.launch(arrayOf(AppSettings.MIME_TYPE, "application/octet-stream"))
+```
+
+- 取り込みは、ファイルにあるキーだけを上書きする（マージ）。知らないキーと型が合わないキーは、そのキーだけ無視して `ImportResult.Success.warnings` に入る。
+- 端末ごとの設定（`@DeviceLocal`）は既定で取り込まない。同じ端末へ戻すときは `importFrom(uri, includeDevice = true)`。
+- `@Secret` の値は書き出さない。取り込みでも変わらない。
+- 読み書きの I/O エラー（`IOException`、権限の `SecurityException`）は例外のまま投げるので、呼び出し側で扱う。
+
+### スキーマの変更（移行）
+
+キー名・型・スコープを変えたら `schemaVersion` を1つ上げ、その版への移行処理を足す。
+
+```kotlin
+AppSettings.create(
+    context,
+    schemaVersion = 3,
+    default = ViewerSettings(),
+    migrations = listOf(
+        Migration(1, 2) { it.renameKey("fontSize", "fontSizeSp") },
+        Migration(2, 3) { it.removeKey("legacyFlag") },
+    ),
+)
+```
+
+- 移行処理には「キー → 値」の `JsonObject` が渡される。取り込みではスコープごと、端末内の保存値では全キーまとめて呼ばれるので、キーのスコープに依存しない書き方にする。
+- 移行処理は消さずに残す。古い版の設定ファイルを取り込むときに使う（欠けていると取り込みを拒否する）。
+- アプリを更新して起動すると、保存済みの値も自動で移行する。移行できなかったときもアプリは落とさず、名前の合うキーだけ引き継ぐ。
+
+## 端末内の保存
+
+- 保存先は `files/datastore/apppt-settings.json`（DataStore）。全スコープを平文で保存する。
+- `@Secret` を使い、Android の自動バックアップを有効にしているアプリは、このファイルをバックアップの対象から外す：
+
+  ```xml
+  <!-- res/xml/data_extraction_rules.xml（Android 12 以降） -->
+  <data-extraction-rules>
+      <cloud-backup><exclude domain="file" path="datastore/apppt-settings.json" /></cloud-backup>
+      <device-transfer><exclude domain="file" path="datastore/apppt-settings.json" /></device-transfer>
+  </data-extraction-rules>
+  <!-- res/xml/backup_rules.xml（Android 11 以前、android:fullBackupContent） -->
+  <full-backup-content>
+      <exclude domain="file" path="datastore/apppt-settings.json" />
+  </full-backup-content>
+  ```
+
+## 開発
+
+```sh
+cd android
+echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # Android SDK の場所（コミットしない）
+./gradlew build                                       # ユニットテストと lint
+```

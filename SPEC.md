@@ -24,6 +24,10 @@
 | D6 | 設定ファイルのインポート/エクスポートは、サーバーなしでも動く **最小単位** として先に作る | 移行・バックアップ・ダウングレード時の退避に単独で使える |
 | D7 | サーバーは Go。依存は標準ライブラリを優先し、追加は1つずつ理由を書いて入れる | 保守を軽くする |
 | D8 | サーバーは既存の Traefik 配下に Docker Compose で置く | 所有者の既存環境 |
+| D9 | apppt 自身の部品のパッケージ名は `net.hasumi.apppt.*`。設定 SDK は `net.hasumi.apppt.settings`、ハブアプリは `net.hasumi.apppt.hub` | 所有者のドメインから。ハブのパッケージ名は開発者認証に登録したら変えられない |
+| D10 | Android 側の minSdk は 26（Android 8.0） | 所有者の手持ち端末に合わせる。`java.time` を使える |
+| D11 | 設定 SDK はこのリポジトリの `android/` に置き、各アプリは Gradle の composite build（`includeBuild`）で参照する | 新しい基盤（Maven リポジトリ）が要らない。Maven への公開は必要になったら足す |
+| D12 | 設定ファイルの形式は、言語に依存しない仕様として `docs/settings-format.md` に定める | Windows のアプリを対象にするかは未定だが、後から対象にしても困らないようにする |
 
 ### 外部前提：Android 開発者認証
 
@@ -161,30 +165,14 @@ $DATA_DIR/apps/{package}/{versionCode}/meta.json
 
 ### 6.3 ファイル形式（formatVersion 1）
 
-```json
-{
-  "format": "apppt-settings",
-  "formatVersion": 1,
-  "app": "net.example.viewer",
-  "schemaVersion": 3,
-  "exportedAt": "2026-12-20T05:00:00Z",
-  "exportedFrom": "pixel7",
-  "values": {
-    "synced": { "fontSizeSp": 18, "vertical": true },
-    "device": { "lastOpenedDir": "content://..." }
-  }
-}
-```
+**[docs/settings-format.md](docs/settings-format.md) が正本**（D12）。要点：
 
-- 拡張子は `.apppt.json`、MIME は `application/json`。
-- インポート時の規則：
-  - `app` が一致しなければ拒否する。
-  - `schemaVersion` が古ければ SDK の移行処理を順に適用する。
-  - 新しければ拒否し、アプリの更新を促す。
-  - 未知のキーは無視し、警告として記録する。
-- 値は JSON のプリミティブ、配列、オブジェクトに限る。バイナリは base64 文字列にする。
+- トップレベルは `format: "apppt-settings"`、`formatVersion: 1`、`app`、`schemaVersion`、`exportedAt`、`exportedFrom`、`values: {synced, device}`。
+- 拡張子は `.apppt.json`、MIME は `application/json`、UTF-8、1 MiB 以下。
+- インポートは、壊れたファイル・別の形式・新しすぎる `formatVersion`・`app` の不一致・新しすぎる `schemaVersion`・移行処理の欠落のどれかなら、全体を拒否する。
+- 拒否しなければキーごとにマージする。未知のキーと、型が合わないキーは、そのキーだけ無視して警告にする。
 
-### 6.4 SDK の API 案（たたき台。実装時に詰める）
+### 6.4 SDK の API
 
 ```kotlin
 @Serializable
@@ -195,28 +183,52 @@ data class ViewerSettings(
     @Secret val apiToken: String? = null,
 )
 
+// アプリで1回だけ作り、シングルトンとして持つ（同じファイルに DataStore を2つ作れないため）
 val settings = AppSettings.create(
     context,
     schemaVersion = 3,
     default = ViewerSettings(),
     migrations = listOf(
-        Migration(1, 2) { json -> json /* キー名の変更など */ },
-        Migration(2, 3) { json -> json },
+        Migration(1, 2) { values -> values.renameKey("fontSize", "fontSizeSp") },
+        Migration(2, 3) { values -> values },
     ),
 )
 
-settings.flow                          // Flow<ViewerSettings>
+settings.flow                                      // Flow<ViewerSettings>
 settings.update { it.copy(fontSizeSp = 18) }
-settings.exportTo(uri)                 // SAF の Uri へ書き出す
-settings.importFrom(uri, includeDevice = false): ImportResult
+settings.exportTo(uri)                             // SAF の Uri へ書き出す
+settings.importFrom(uri, includeDevice = false)    // ImportResult
 ```
 
-- 実装は kotlinx.serialization と DataStore。アノテーションの代わりに明示的なキー定義の方が簡単なら、そちらを選んでよい（選んだ理由を §9 に残す）。
-- minSdk は未定（§8）。
+- **スコープの宣言**：プロパティごとに `@Synced` / `@DeviceLocal` / `@Secret` のどれか1つを必ず付ける。付け忘れや重複は `create` が例外にする（secret の付け忘れで書き出しに混ざるのを防ぐため）。アノテーションは kotlinx.serialization の `@SerialInfo` で、リフレクションなしに読める。キー名は `@SerialName` があればそれを使う。
+- **保存**：DataStore（`datastore-core`）に、全スコープの値と `schemaVersion` を JSON で1ファイルに保存する（`files/datastore/apppt-settings.json`）。アプリを更新して `schemaVersion` が上がったら、起動時に移行処理を適用する。保存済みの値のうち型が合わないキーは既定値に戻し、ファイルが壊れていたら既定値で作り直す（アプリを落とさない）。
+- **移行処理**：`Migration(n, n + 1) { values -> ... }`。`values` は1つのスコープの「キー → 値」の `JsonObject` で、スコープごとに別々に呼ばれる。版を飛ばす移行は書けない。
+- **インポートの結果**：`ImportResult.Success(applied, warnings)` か `ImportResult.Rejected(reason, message)`。`reason` は `MALFORMED`、`NOT_SETTINGS_FILE`、`UNSUPPORTED_FORMAT_VERSION`、`APP_MISMATCH`、`SCHEMA_TOO_NEW`、`MIGRATION_MISSING`、`MIGRATION_FAILED`、`TOO_LARGE`。読み書きの I/O エラーは例外のまま投げる。
+- **アプリ ID**：既定は `context.packageName`。`applicationIdSuffix`（`.debug` など）を使うアプリは、`appId` に元のパッケージ名を渡して、ビルドの種類が違っても同じファイルを読めるようにする。
+- **端末名**（`exportedFrom`）：`Settings.Global.DEVICE_NAME`、なければ `Build.MODEL`。
+- **secret の扱い**：書き出さない（パスフレーズでの暗号化は後回し）。端末内の保存は平文なので、Android の自動バックアップを使うアプリは `files/datastore/apppt-settings.json` をバックアップの対象から外す。
+
+### 6.4.1 ファイル
+
+| パス | 内容 |
+|---|---|
+| `android/` | Gradle プロジェクト（composite build の参照先）。AGP 9.5.1、Gradle 9.7.1、Kotlin 2.2.10（AGP 同梱） |
+| `android/settings/` | 設定 SDK（Android ライブラリ、`net.hasumi.apppt:settings`）。組み込み手順は `android/settings/README.md` |
+
+依存（§6.4 で指定済みのもの）：`kotlinx-serialization-json` 1.9.0、`androidx.datastore:datastore-core` 1.1.7、`kotlinx-coroutines-core` 1.10.2。テストだけで使う依存：JUnit 4.13.2、`kotlinx-coroutines-test` 1.10.2。
+
+各アプリからの参照：
+
+```kotlin
+// settings.gradle.kts
+includeBuild("../apppt/android")
+// app/build.gradle.kts
+dependencies { implementation("net.hasumi.apppt:settings") }
+```
 
 ### 6.5 完了条件
 
-- SDK のユニットテスト：書き出しと読み込みの往復、移行、`app` の不一致、新しすぎるスキーマ、未知のキー、secret が除外されること。
+- ~~SDK のユニットテスト：書き出しと読み込みの往復、移行、`app` の不一致、新しすぎるスキーマ、未知のキー、secret が除外されること。~~（完了。`android/settings/src/test` に 43 件。DataStore を一時ファイルで動かし、端末間の移し替えも JVM 上で確認）
 - 既存の自作アプリ1つ（候補：縦書きテキストビューア）に組み込み、別の端末へ設定を移せることを確認する。
 
 ## 7. Phase 3：設定同期（設定 API ＋ハブアプリ）
@@ -270,17 +282,18 @@ settings.importFrom(uri, includeDevice = false): ImportResult
 
 ## 8. 未決事項（実装前に所有者へ確認する）
 
-1. 自作アプリのパッケージ名の接頭辞（例：`net.<所有者ドメイン>.*`）と、ハブアプリのパッケージ名。**登録後は変更できない。**
-2. minSdk（手持ち端末の最も古い Android バージョンで決める）。
-3. Windows 用の自作アプリ（Rust 製など）も設定同期の対象にするか。対象にするなら、§6.3 のファイル形式を言語に依存しない仕様として独立させ、Rust のクライアントを別に作る。
+1. ~~自作アプリのパッケージ名の接頭辞と、ハブアプリのパッケージ名~~ → D9（2026-12-20 決定）。既存の自作アプリのパッケージ名は変えない。
+2. ~~minSdk~~ → D10（26）。
+3. Windows 用の自作アプリ（Rust 製など）も設定同期の対象にするか：**未定**。形式だけは言語に依存しない仕様として独立させた（D12）。対象にするなら Rust のクライアントを別に作る。
 4. 端末ごとに ntfy の購読ユーザーを分けるか（現状は共通の `phone` ユーザー）。
 5. 設定 API を apppt に同居させるか、別サービスにするか（現案は同居）。
-6. 設定 SDK の配布方法：自前の Maven リポジトリ（Forgejo / GitHub Packages）か、各アプリから Git の submodule や composite build で参照するか。
+6. ~~設定 SDK の配布方法~~ → D11（このリポジトリ＋composite build）。
 
 ## 9. 開発の進め方（エージェント向け）
 
 - 1タスクずつ進め、完了したら §5.8 / §6.5 / §7.4 のチェックを更新する。
 - Go：`gofmt -l .` が空、`go vet ./...` が通る、`go test ./...` が通ることを完了条件にする。
+- Android（`android/`）：`./gradlew build`（ユニットテストと lint を含む）が通ることを完了条件にする。Android SDK の場所は `android/local.properties` の `sdk.dir` か `ANDROID_HOME` で渡す（`local.properties` はコミットしない）。
 - ローカルでの起動例：
 
   ```sh
@@ -291,7 +304,7 @@ settings.importFrom(uri, includeDevice = false): ImportResult
   ```
 
 - 秘密値を含む `.env`、keystore（`*.jks`、`*.keystore`）はコミットしない（`.gitignore` に入れる）。
-- 新しい依存の追加、決定事項（§2）の変更、ファイル形式（§6.3）の破壊的変更は、所有者に確認してから行う。
+- 新しい依存の追加、決定事項（§2）の変更、ファイル形式（`docs/settings-format.md`）の破壊的変更は、所有者に確認してから行う。
 - コメントとドキュメントは日本語、識別子は英語。
 
 ### 変更履歴
@@ -301,3 +314,5 @@ settings.importFrom(uri, includeDevice = false): ImportResult
 - 2026-12-20：§4-8 に合わせ、`meta.json` の fsync と、rename 前後のディレクトリの fsync を追加。§5.8-2 をローカルで確認し、§5.8-3 のうちローカルの ntfy での確認を済ませた。
 - 2026-12-20：ローカル確認用の `compose.local.yml` を追加。
 - 2026-12-20：名称を apppt に統一（旧称 appdist）。Go モジュール名、バイナリ名、Compose のサービス名とボリューム名、Traefik のルーター名、`publish.sh` と CI の環境変数（`APPDIST_*` → `APPPT_*`）、§6.3 の形式名（`apppt-settings`）と拡張子（`.apppt.json`）を変更。§6.3 は未実装のため既存ファイルへの影響はない。
+- 2026-12-20：§8 の 1・2・6 を所有者が決定し D9〜D11 とした。3 は未定のまま、形式を `docs/settings-format.md` に独立させた（D12）。§6.4 を確定版の API に書き直した。スコープの宣言は、明示的なキー定義ではなくアノテーション（`@SerialInfo`）を選んだ。データクラスの宣言とスコープが1か所にまとまり、`@SerialInfo` ならリフレクションも追加の依存も要らないため。
+- 2026-12-20：Phase 2 の設定 SDK を `android/settings` に実装し、ユニットテストの完了条件（§6.5 の1つ目）を満たした。残りは実アプリへの組み込み。

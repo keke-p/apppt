@@ -5,9 +5,9 @@
 
 ## 組み込み
 
-前提：minSdk 26 以上、Kotlin 2.1 以上（2.2 以上を推奨）、`jvmTarget` 17 以上。
+前提：minSdk 26 以上、Kotlin 2.1 以上（2.2 以上を推奨）、`jvmTarget` 17 以上。AGP の版は問わない（SDK は AGP を使わない JVM ライブラリなので、アプリの AGP と衝突しない）。
 
-1. apppt リポジトリを、アプリのリポジトリと同じ階層に置く（CI では submodule などで取得する）。
+1. apppt リポジトリを、アプリのリポジトリと同じ階層に置く（CI では submodule などで取得する）。apppt の `android/local.properties` に `sdk.dir` を書くか、`ANDROID_HOME` を設定しておく（SDK のコンパイルに `platforms;android-35` の `android.jar` を使う）。
 
 2. `settings.gradle.kts`：
 
@@ -84,6 +84,25 @@ importDoc.launch(arrayOf(AppSettings.MIME_TYPE, "application/octet-stream"))
 - `@Secret` の値は書き出さない。取り込みでも変わらない。
 - 読み書きの I/O エラー（`IOException`、権限の `SecurityException`）は例外のまま投げるので、呼び出し側で扱う。
 
+### アプリのユニットテスト
+
+Context なしで作れるので、設定の往復や移行を JVM のテストで確かめられる。
+
+```kotlin
+val settings = AppSettings.create(
+    file = File(tmp.root, "apppt-settings.json"),
+    serializer = ViewerSettings.serializer(),
+    schemaVersion = 1,
+    default = ViewerSettings(),
+    appId = "net.example.viewer",
+    scope = CoroutineScope(Dispatchers.IO + Job()),   // テストの終わりに cancel する
+)
+val text = settings.exportJson()
+other.importJson(text)
+```
+
+組み込み例：KkpNovelViewer の `SettingsTransferTest`。
+
 ### スキーマの変更（移行）
 
 キー名・型・スコープを変えたら `schemaVersion` を1つ上げ、その版への移行処理を足す。
@@ -126,5 +145,5 @@ AppSettings.create(
 ```sh
 cd android
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # Android SDK の場所（コミットしない）
-./gradlew build                                       # ユニットテストと lint
+./gradlew build                                       # ユニットテスト
 ```

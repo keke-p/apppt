@@ -48,7 +48,7 @@ class AppSettingsTest {
     ): AppSettings<ViewerSettings> {
         val scope = CoroutineScope(Dispatchers.IO + Job())
         scopes += scope
-        return AppSettings.create(
+        return AppSettings.createInternal(
             file = file,
             serializer = ViewerSettings.serializer(),
             schemaVersion = schemaVersion,

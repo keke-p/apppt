@@ -24,7 +24,7 @@
 | D6 | 設定ファイルのインポート/エクスポートは、サーバーなしでも動く **最小単位** として先に作る | 移行・バックアップ・ダウングレード時の退避に単独で使える |
 | D7 | サーバーは Go。依存は標準ライブラリを優先し、追加は1つずつ理由を書いて入れる | 保守を軽くする |
 | D8 | サーバーは既存の Traefik 配下に Docker Compose で置く | 所有者の既存環境 |
-| D9 | apppt 自身の部品のパッケージ名は `net.hasumi.apppt.*`。設定 SDK は `net.hasumi.apppt.settings`、ハブアプリは `net.hasumi.apppt.hub` | 所有者のドメインから。ハブのパッケージ名は開発者認証に登録したら変えられない |
+| D9 | apppt 自身の部品のパッケージ名は `net.hasumi.apppt.*`。設定 SDK は `net.hasumi.apppt.settings`、ハブアプリは `net.hasumi.apppt.hub`（2026-12-20 所有者確認済み） | 所有者のドメインから。ハブのパッケージ名は開発者認証に登録したら変えられない |
 | D10 | Android 側の minSdk は 26（Android 8.0） | 所有者の手持ち端末に合わせる。`java.time` を使える |
 | D11 | 設定 SDK はこのリポジトリの `android/` に置き、各アプリは Gradle の composite build（`includeBuild`）で参照する | 新しい基盤（Maven リポジトリ）が要らない。Maven への公開は必要になったら足す |
 | D12 | 設定ファイルの形式は、言語に依存しない仕様として `docs/settings-format.md` に定める | Windows のアプリを対象にするかは未定だが、後から対象にしても困らないようにする |
@@ -204,6 +204,7 @@ settings.importFrom(uri, includeDevice = false)    // ImportResult
 - **保存**：DataStore（`datastore-core`）に、全スコープの値と `schemaVersion` を JSON で1ファイルに保存する（`files/datastore/apppt-settings.json`）。アプリを更新して `schemaVersion` が上がったら、起動時に移行処理を適用する。保存済みの値のうち型が合わないキーは既定値に戻し、ファイルが壊れていたら既定値で作り直す（アプリを落とさない）。
 - **移行処理**：`Migration(n, n + 1) { values -> ... }`。`values` は1つのスコープの「キー → 値」の `JsonObject` で、スコープごとに別々に呼ばれる。版を飛ばす移行は書けない。
 - **インポートの結果**：`ImportResult.Success(applied, warnings)` か `ImportResult.Rejected(reason, message)`。`reason` は `MALFORMED`、`NOT_SETTINGS_FILE`、`UNSUPPORTED_FORMAT_VERSION`、`APP_MISMATCH`、`SCHEMA_TOO_NEW`、`MIGRATION_MISSING`、`MIGRATION_FAILED`、`TOO_LARGE`。読み書きの I/O エラーは例外のまま投げる。
+- **Context を使わない作り方**：`AppSettings.create(file, serializer, schemaVersion, default, appId, scope)`。アプリのユニットテスト（JVM）で設定の往復や移行を確かめるのに使う。この版では `exportTo(uri)` / `importFrom(uri)` の代わりに `exportJson()` / `importJson(text)` を使う。
 - **アプリ ID**：既定は `context.packageName`。`applicationIdSuffix`（`.debug` など）を使うアプリは、`appId` に元のパッケージ名を渡して、ビルドの種類が違っても同じファイルを読めるようにする。
 - **端末名**（`exportedFrom`）：`Settings.Global.DEVICE_NAME`、なければ `Build.MODEL`。
 - **secret の扱い**：書き出さない（パスフレーズでの暗号化は後回し）。端末内の保存は平文なので、Android の自動バックアップを使うアプリは `files/datastore/apppt-settings.json` をバックアップの対象から外す。
@@ -212,8 +213,15 @@ settings.importFrom(uri, includeDevice = false)    // ImportResult
 
 | パス | 内容 |
 |---|---|
-| `android/` | Gradle プロジェクト（composite build の参照先）。AGP 9.5.1、Gradle 9.7.1、Kotlin 2.2.10（AGP 同梱） |
-| `android/settings/` | 設定 SDK（Android ライブラリ、`net.hasumi.apppt:settings`）。組み込み手順は `android/settings/README.md` |
+| `android/` | Gradle プロジェクト（composite build の参照先）。Gradle 9.7.1、Kotlin 2.2.10 |
+| `android/settings/` | 設定 SDK（`net.hasumi.apppt:settings`）。組み込み手順は `android/settings/README.md` |
+
+SDK は **AGP を使わない Kotlin/JVM ライブラリ** にし、Android の API（`Context`、`Uri` など）は `android.jar` をコンパイル時だけ参照して使う。
+Android ライブラリ（AGP）にすると、composite build で参照するアプリと AGP の版が少しでも違うだけで
+「Using multiple versions of the Android Gradle plugin in the same build is not allowed」でビルドが失敗し、全アプリの AGP を apppt と同じ版に揃え続ける必要があるため（2026-12-20 に KkpNovelViewer の組み込みで確認）。
+Kotlin の版は揃えなくてよい（アプリ側は 2.1 以上）。代わりに Android lint は SDK にかからない。
+
+`android.jar` は `android/local.properties` の `sdk.dir` か `ANDROID_HOME` から探す（platforms;android-35 が要る）。
 
 依存（§6.4 で指定済みのもの）：`kotlinx-serialization-json` 1.9.0、`androidx.datastore:datastore-core` 1.1.7、`kotlinx-coroutines-core` 1.10.2。テストだけで使う依存：JUnit 4.13.2、`kotlinx-coroutines-test` 1.10.2。
 
@@ -229,7 +237,7 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 ### 6.5 完了条件
 
 - ~~SDK のユニットテスト：書き出しと読み込みの往復、移行、`app` の不一致、新しすぎるスキーマ、未知のキー、secret が除外されること。~~（完了。`android/settings/src/test` に 43 件。DataStore を一時ファイルで動かし、端末間の移し替えも JVM 上で確認）
-- 既存の自作アプリ1つ（候補：縦書きテキストビューア）に組み込み、別の端末へ設定を移せることを確認する。
+- 既存の自作アプリ1つ（候補：縦書きテキストビューア）に組み込み、別の端末へ設定を移せることを確認する。KkpNovelViewer のブランチ `apppt-settings` に組み込み済み（設定画面からの書き出し・読み込み、旧形式からの移行、JVM 上の移し替えテスト）。**残りは実機2台での確認。**
 
 ## 7. Phase 3：設定同期（設定 API ＋ハブアプリ）
 
@@ -293,7 +301,7 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 
 - 1タスクずつ進め、完了したら §5.8 / §6.5 / §7.4 のチェックを更新する。
 - Go：`gofmt -l .` が空、`go vet ./...` が通る、`go test ./...` が通ることを完了条件にする。
-- Android（`android/`）：`./gradlew build`（ユニットテストと lint を含む）が通ることを完了条件にする。Android SDK の場所は `android/local.properties` の `sdk.dir` か `ANDROID_HOME` で渡す（`local.properties` はコミットしない）。
+- Android（`android/`）：`./gradlew build`（ユニットテストを含む）が通ることを完了条件にする。Android SDK の場所は `android/local.properties` の `sdk.dir` か `ANDROID_HOME` で渡す（`local.properties` はコミットしない）。
 - ローカルでの起動例：
 
   ```sh
@@ -316,3 +324,4 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 - 2026-12-20：名称を apppt に統一（旧称 appdist）。Go モジュール名、バイナリ名、Compose のサービス名とボリューム名、Traefik のルーター名、`publish.sh` と CI の環境変数（`APPDIST_*` → `APPPT_*`）、§6.3 の形式名（`apppt-settings`）と拡張子（`.apppt.json`）を変更。§6.3 は未実装のため既存ファイルへの影響はない。
 - 2026-12-20：§8 の 1・2・6 を所有者が決定し D9〜D11 とした。3 は未定のまま、形式を `docs/settings-format.md` に独立させた（D12）。§6.4 を確定版の API に書き直した。スコープの宣言は、明示的なキー定義ではなくアノテーション（`@SerialInfo`）を選んだ。データクラスの宣言とスコープが1か所にまとまり、`@SerialInfo` ならリフレクションも追加の依存も要らないため。
 - 2026-12-20：Phase 2 の設定 SDK を `android/settings` に実装し、ユニットテストの完了条件（§6.5 の1つ目）を満たした。残りは実アプリへの組み込み。
+- 2026-12-20：設定 SDK を Android ライブラリから Kotlin/JVM ライブラリに変えた（composite build で AGP の版が衝突するため。§6.4.1）。Context を使わない `AppSettings.create(file, ...)` を公開した。KkpNovelViewer に組み込んだ。

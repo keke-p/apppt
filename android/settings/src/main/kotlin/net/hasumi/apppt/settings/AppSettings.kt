@@ -118,7 +118,7 @@ public class AppSettings<T> internal constructor(
     private fun stored(value: T) = StoredSettings(codec.schemaVersion, codec.encode(value))
 
     private fun requireResolver() =
-        contentResolver ?: throw IllegalStateException("no ContentResolver (created without a Context)")
+        contentResolver ?: throw IllegalStateException("created without a Context; use exportJson / importJson instead")
 
     public companion object {
         /** 設定ファイルの MIME。`ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT` に渡す。 */
@@ -159,7 +159,7 @@ public class AppSettings<T> internal constructor(
         ): AppSettings<T> {
             val app = context.applicationContext
             val resolver = app.contentResolver
-            return create(
+            return createInternal(
                 file = File(app.filesDir, "datastore/$STORE_FILE_NAME"),
                 serializer = serializer,
                 schemaVersion = schemaVersion,
@@ -179,8 +179,26 @@ public class AppSettings<T> internal constructor(
 
         private const val TAG = "AppptSettings"
 
-        /** テストと [create] の共通部分。Android の API に触れない。 */
-        internal fun <T> create(
+        /**
+         * Context を使わずに、保存ファイル [file] を指定して作る（アプリのユニットテストや、Android 以外の JVM 用）。
+         * この版では [exportTo] / [importFrom] は使えないので、[exportJson] / [importJson] を使う。
+         * [scope] は DataStore が使う。同じファイルを開き直す前に、[scope] を終わらせること。
+         */
+        public fun <T> create(
+            file: File,
+            serializer: KSerializer<T>,
+            schemaVersion: Int,
+            default: T,
+            appId: String,
+            scope: CoroutineScope,
+            migrations: List<Migration> = emptyList(),
+            deviceName: () -> String? = { null },
+        ): AppSettings<T> = createInternal(
+            file, serializer, schemaVersion, default, migrations, appId, scope, deviceName = deviceName,
+        )
+
+        /** [create] の共通部分。Android の API に触れない。 */
+        internal fun <T> createInternal(
             file: File,
             serializer: KSerializer<T>,
             schemaVersion: Int,

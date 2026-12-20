@@ -1,7 +1,7 @@
 # バージョンを上げるときは SPEC §6.4.1 も合わせて更新する。
-# Kotlin は AGP 9.5.1 に同梱の 2.2.10。serialization プラグインはこれと同じ版にする。
+# AGP は使わない（composite build で各アプリの AGP と衝突するため。SPEC §6.4.1）。
+# Kotlin を上げると、SDK を使うアプリに求める Kotlin の版も上がる（アプリ側は「この版 - 1」以上が必要）。
 [versions]
-agp = "9.5.1"
 kotlin = "2.2.10"
 serialization = "1.9.0"
 datastore = "1.1.7"
@@ -16,5 +16,5 @@ kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-t
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
-android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

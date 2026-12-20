@@ -1,0 +1,302 @@
+# SPEC: 個人用アプリ配布・設定同期プラットフォーム
+
+このファイルは、このリポジトリで開発を続けるエージェント（Claude Code）と人間のための仕様書。
+作業前に必ず全体を読み、決定事項（§2）と不変条件（§4）に反する変更をしないこと。
+仕様を変えるときは、コードより先にこのファイルを更新し、§9 の変更履歴に1行追記する。
+
+---
+
+## 1. 目的と範囲
+
+- 個人が所有する Android 端末 **約10台** に、自作アプリを配布する。
+- 自作アプリの設定を **インポート/エクスポート** でき、将来は端末間で **同期** できるようにする。
+- 利用者は所有者本人のみ。マルチテナント、外部公開、課金、Play ストア配布は対象外。
+
+## 2. 決定事項（変更には所有者の合意が必要）
+
+| # | 決定 | 理由 |
+|---|---|---|
+| D1 | 配布は **通知 → ブラウザでダウンロード → 手動インストール**。自動更新・サイレントインストールはしない | 所有者の要件。PackageInstaller / Device Owner / Shizuku は不要 |
+| D2 | 通知は自前ホストの **ntfy**。FCM / Firebase は使わない | Google 依存を避け、curl 1行で送れる |
+| D3 | APK は appdist から **HMAC-SHA256 の期限付き署名 URL** で配る | URL 漏えい時の被害を期限で限定する |
+| D4 | 自作アプリは **すべて同一のリリース鍵** で署名する | 上書き更新の前提。設定共有の signature 権限の前提。開発者認証の登録単位 |
+| D5 | 設定同期は端末ごとに1本の **ハブアプリ** が担い、各アプリは signature 権限付き ContentProvider 経由で読み書きする | 端末登録と認証を1か所に集め、各アプリにネットワーク処理を持たせない |
+| D6 | 設定ファイルのインポート/エクスポートは、サーバーなしでも動く **最小単位** として先に作る | 移行・バックアップ・ダウングレード時の退避に単独で使える |
+| D7 | サーバーは Go。依存は標準ライブラリを優先し、追加は1つずつ理由を書いて入れる | 保守を軽くする |
+| D8 | サーバーは既存の Traefik 配下に Docker Compose で置く | 所有者の既存環境 |
+
+### 外部前提：Android 開発者認証
+
+- Google の開発者認証は 2026-09-30 にブラジル・インドネシア・シンガポール・タイで開始。日本を含む世界展開は 2027 年以降で、日付は未定（2026-12 時点）。
+- 個人・ホビー向けの Limited distribution アカウントは本人確認不要、最大50台。10台なら収まる。
+- 登録はパッケージ名と署名鍵の組。したがって **パッケージ名とリリース鍵は一度決めたら変えない**。
+- ADB でのインストールは影響を受けない。
+- 日本で施行される前に、Limited distribution への登録と端末側の手順を確認するタスクを立てる。
+
+## 3. 全体構成
+
+```
+[CI / publish.sh] --APK--> [appdist] --通知--> [ntfy] --> 各端末の ntfy アプリ
+                               ^                               | タップ
+                               +---- 期限付き署名URLでDL <-----+
+
+（Phase 3 以降）
+[ハブアプリ] <--設定同期/端末登録--> [appdist の設定API]
+     |
+     +-- ContentProvider（signature 権限）--> [各自作アプリ（設定SDK組み込み）]
+```
+
+## 4. 不変条件（テストで守ること）
+
+1. 同じ `package` + `versionCode` の再アップロードは 409 で拒否する。
+2. 最新より小さい `versionCode` のアップロードは 409 で拒否する（Android は上書きダウングレード不可）。
+3. ダウンロード URL の署名対象は `"dl\n{package}\n{versionCode}\n{exp}"`。どれか1つでも変えたら 403。
+4. 署名が正しく期限切れなら 410。署名検証は期限判定より先に行う。
+5. `SIGNING_KEY` を変えると、発行済みのダウンロード URL はすべて無効になる。
+6. 秘密値（`SIGNING_KEY`、`UPLOAD_TOKEN`、`VIEW_TOKEN`、`NTFY_TOKEN`、ハブの端末トークン）はログ・レスポンス・通知本文に出さない。一覧ページのパスはログで `/v/***/` に伏せる。
+7. トークンの比較は定数時間で行う（`subtle.ConstantTimeCompare` / `hmac.Equal`）。
+8. APK の書き込みは「一時ディレクトリに書く → fsync → rename」で原子的に行う。中途半端な版が一覧に出てはならない。
+9. 通知の失敗でアップロードを失敗させない（レスポンスの `notifyError` で知らせる）。
+10. CI で、コミットメッセージなど外部由来の文字列を `run:` に直接展開しない（env 経由で渡す）。
+
+## 5. Phase 1：配布（実装済み）
+
+### 5.1 ファイル
+
+| パス | 内容 |
+|---|---|
+| `main.go` | 配信サーバー本体（単一ファイル、標準ライブラリのみ） |
+| `Dockerfile` | distroless nonroot（UID 65532）。`/data` は名前付きボリューム |
+| `compose.yml` | appdist + ntfy。Traefik のラベル付き（ホスト名などは仮の値） |
+| `compose.local.yml` | ローカル確認用の override。Traefik を外し、テスト値で 127.0.0.1:18080（appdist）と 18081（ntfy）に公開する |
+| `ntfy/server.yml` | 認証必須（`deny-all`）、新規登録なし、添付機能なし |
+| `.env.example` | 設定値の雛形 |
+| `publish.sh` | aapt2 で APK を読み取って公開。`APPDIST_CERT_SHA256` で署名鍵を検査 |
+| `ci/release.yml` | `v*` タグで ビルド → 署名 → 公開 する Actions の例 |
+| `README.md` | 運用手順（セットアップ、ntfy ユーザー、端末の初期設定） |
+
+### 5.2 API
+
+| メソッド・パス | 認証 | 動作 |
+|---|---|---|
+| `POST /api/upload` | `Bearer UPLOAD_TOKEN` | multipart：`apk`（必須）、`package`、`versionCode`、`versionName`（必須）、`label`、`changelog`、`topics`（カンマ区切り）、`notify=false`。成功時は 201 で JSON を返す（`downloadUrl`、`sha256`、`notified`、`notifyError`、`pruned`） |
+| `GET /dl/{pkg}/{code}?exp=&sig=` | 署名 URL | `Content-Type: application/vnd.android.package-archive`。ファイル名は `{pkg}-{versionName}-{code}.apk`。Range 対応 |
+| `GET /v/{VIEW_TOKEN}/` | URL 内のトークン | 最新版一覧の HTML。リンクは開くたびに `PAGE_LINK_TTL` で新しく署名する |
+| `GET /healthz` | なし | `ok` |
+
+### 5.3 入力の検証
+
+- `package`：`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`、255 バイト以内。
+- `versionCode`：正の整数。
+- `versionName`：1〜64 バイト。`label`：100 バイト以内。`changelog`：4000 バイト以内。
+- `topics`：`^[-_A-Za-z0-9]{1,64}$` を 1〜20 個。
+- APK：先頭が `PK\x03\x04`。サイズの上限は `MAX_UPLOAD_MB`。
+
+### 5.4 保存形式
+
+```
+$DATA_DIR/apps/{package}/{versionCode}/app.apk
+$DATA_DIR/apps/{package}/{versionCode}/meta.json
+  { package, label, versionCode, versionName, changelog, sha256, size, uploadedAt }
+```
+
+`.` で始まるディレクトリは書き込み途中の一時領域なので、一覧の対象にしない。
+
+### 5.5 設定（環境変数）
+
+`PUBLIC_BASE_URL`、`SIGNING_KEY`（32 文字以上）、`UPLOAD_TOKEN` と `VIEW_TOKEN`（24 文字以上）は必須。
+任意：`LISTEN`（:8080）、`DATA_DIR`（/data）、`NTFY_URL`、`NTFY_TOKEN`、`NTFY_DEFAULT_TOPIC`（apps-all）、`LINK_TTL`（72h）、`PAGE_LINK_TTL`（1h）、`KEEP_VERSIONS`（5、0 なら無制限）、`MAX_UPLOAD_MB`（300）。
+
+### 5.6 ntfy の規約
+
+- トピック名は `apps-all`（全端末）と `apps-dev-{端末名}`（端末別）。権限は `apps-*` で一括付与する。
+- 発行は JSON 形式（`POST {NTFY_URL}/`）。項目は `topic`、`title`、`message`、`click`（DL URL）、`tags: ["package"]`、`actions`（「ダウンロード」と「一覧」の view アクション）。
+- 通知文の時刻表記は JST 固定。
+
+### 5.7 検証状況と既知の制約
+
+| 項目 | 状態 |
+|---|---|
+| Go のビルド、`go vet`、`gofmt` | 確認済み |
+| アップロード・重複/降順の拒否・署名改ざん・期限切れ・Range・古い版の削除・一覧ページ・通知・秘密値の非出力 | `main_test.go`（`httptest`、ntfy は `httptest.Server`）で自動テスト済み。`go test -race` も通る |
+| `publish.sh` | 仮の aapt2 で確認済み |
+| Docker イメージのビルド、Compose での起動 | ローカル確認済み（Traefik を外した override で起動。名前付きボリュームに nonroot で書き込めること、`down`→`up` 後も版と ntfy ユーザーが残ることを確認。イメージは約 18 MB） |
+| 本物の ntfy への通知 | ローカルの ntfy コンテナで確認済み（README の user/access/token 手順、`phone` での受信、権限外の発行・購読・匿名購読が 403） |
+| Traefik 経由（TLS）での公開、端末での受信 | **未確認** |
+| 実機でのダウンロードとインストール | **未確認** |
+
+既知の制約：
+- `package` と `versionCode` は送り手（`publish.sh` の aapt2）の申告をそのまま信用し、サーバー側では APK を解析していない。
+- 削除やロールバックの API はない（手作業でディレクトリを消す）。
+- 排他はプロセス内の mutex だけなので、単一インスタンスが前提。
+- 期限切れページには一覧へのリンクを置かない（`VIEW_TOKEN` の漏えいを防ぐため。意図した仕様）。
+
+### 5.8 Phase 1 の残タスク（この順で）
+
+1. ~~`main_test.go` を追加：§4 の 1〜5 と 8、§5.3 の検証を `httptest` で網羅する。ntfy は `httptest.Server` で代用する。~~（完了。§4 の 6 と 9 も含む。7 の定数時間比較はテストで確かめられないので、コードで確認した）
+2. ~~Docker イメージのビルドと `docker compose up` の確認。名前付きボリュームに nonroot で書き込めるかも確認する。~~（完了。ローカルで確認）
+3. 本物の ntfy を使った結合確認（`ntfy user/access/token` の手順が README どおりに通るか）。ローカルのコンテナでは確認済み。残りは本番の Traefik 配下で、外部の URL から通知・購読できるかの確認。
+4. 実機1台で「通知 → DL → インストール → 上書き更新」を確認し、結果を README に反映する。
+5. （任意）サーバー側で APK を検証する：AndroidManifest のバイナリ XML から package と versionCode を読み、申告と一致しなければ 400。依存を増やすなら D7 に従って理由を書く。
+
+## 6. Phase 2：設定のインポート/エクスポート（Kotlin SDK）
+
+### 6.1 ゴール
+
+各自作アプリが依存を1行追加するだけで、次のことができる。
+- 設定をデータクラスで宣言する。
+- 端末内で保存する（DataStore）。
+- SAF 経由でファイルに書き出し、読み込む。
+- スキーマのバージョン移行を行う。
+
+ハブアプリやサーバーがなくても単独で動くこと（D6）。
+
+### 6.2 設定キーの種類
+
+| 種類 | 同期 | エクスポート | 例 |
+|---|---|---|---|
+| `synced` | 全端末で同期する | 含める | 表示設定、フォントサイズ |
+| `device` | しない | 含める（`scope: device` として。他端末へのインポート時は既定で無視） | 端末固有のパス、画面向き |
+| `secret` | しない | **既定で含めない**。含めるときはパスフレーズで暗号化（後回しでよい） | API トークン |
+
+### 6.3 ファイル形式（formatVersion 1）
+
+```json
+{
+  "format": "appdist-settings",
+  "formatVersion": 1,
+  "app": "net.example.viewer",
+  "schemaVersion": 3,
+  "exportedAt": "2026-12-20T05:00:00Z",
+  "exportedFrom": "pixel7",
+  "values": {
+    "synced": { "fontSizeSp": 18, "vertical": true },
+    "device": { "lastOpenedDir": "content://..." }
+  }
+}
+```
+
+- 拡張子は `.appdist.json`、MIME は `application/json`。
+- インポート時の規則：
+  - `app` が一致しなければ拒否する。
+  - `schemaVersion` が古ければ SDK の移行処理を順に適用する。
+  - 新しければ拒否し、アプリの更新を促す。
+  - 未知のキーは無視し、警告として記録する。
+- 値は JSON のプリミティブ、配列、オブジェクトに限る。バイナリは base64 文字列にする。
+
+### 6.4 SDK の API 案（たたき台。実装時に詰める）
+
+```kotlin
+@Serializable
+data class ViewerSettings(
+    @Synced val fontSizeSp: Int = 16,
+    @Synced val vertical: Boolean = true,
+    @DeviceLocal val lastOpenedDir: String? = null,
+    @Secret val apiToken: String? = null,
+)
+
+val settings = AppSettings.create(
+    context,
+    schemaVersion = 3,
+    default = ViewerSettings(),
+    migrations = listOf(
+        Migration(1, 2) { json -> json /* キー名の変更など */ },
+        Migration(2, 3) { json -> json },
+    ),
+)
+
+settings.flow                          // Flow<ViewerSettings>
+settings.update { it.copy(fontSizeSp = 18) }
+settings.exportTo(uri)                 // SAF の Uri へ書き出す
+settings.importFrom(uri, includeDevice = false): ImportResult
+```
+
+- 実装は kotlinx.serialization と DataStore。アノテーションの代わりに明示的なキー定義の方が簡単なら、そちらを選んでよい（選んだ理由を §9 に残す）。
+- minSdk は未定（§8）。
+
+### 6.5 完了条件
+
+- SDK のユニットテスト：書き出しと読み込みの往復、移行、`app` の不一致、新しすぎるスキーマ、未知のキー、secret が除外されること。
+- 既存の自作アプリ1つ（候補：縦書きテキストビューア）に組み込み、別の端末へ設定を移せることを確認する。
+
+## 7. Phase 3：設定同期（設定 API ＋ハブアプリ）
+
+### 7.1 サーバー（appdist に追加）
+
+- 保存先を SQLite に移す（APK 本体はファイルのまま）。純 Go のドライバ（例：`modernc.org/sqlite`）の追加を想定。D7 に従い理由を記録する。
+- テーブル案：
+  - `devices(id, name, token_hash, created_at, last_seen_at, revoked_at)`
+  - `enroll_codes(code_hash, expires_at, used_at)`
+  - `settings(app, scope, device_id NULL, key, value_json, rev, updated_at, updated_by)`
+  - `rev` はサーバー全体で単調に増やす。
+- API 案：
+
+| メソッド・パス | 認証 | 内容 |
+|---|---|---|
+| `POST /api/admin/enroll-codes` | 管理（`UPLOAD_TOKEN` とは別の管理トークン） | 10分間有効の登録コードを発行。QR は管理ページに表示する |
+| `POST /api/devices/enroll` | 登録コード | `{code, name}` を受けて端末トークンを返す（1回だけ表示。サーバーにはハッシュで保存） |
+| `GET /api/sync?since={rev}` | 端末トークン | 全アプリについて `since` より新しい synced 値と、自端末向けの device 値を返す |
+| `POST /api/sync` | 端末トークン | キー単位の変更を `{app, scope, key, value, baseRev}` の配列で送る。`baseRev` が古いキーは衝突として返す。それ以外は反映して新しい `rev` を返す |
+| `GET /api/releases` | 端末トークン | 各アプリの最新 versionCode と、新しく署名した DL URL（ハブのバージョン比較用） |
+| `GET /admin/` | 管理 | 端末一覧（最終同期、ハブが報告したインストール済みバージョン）、登録コードの発行、端末の失効 |
+
+- 競合の扱いは **キー単位の後勝ち**。衝突として返したキーは、ハブがサーバーの値を採用し、ローカルの変更は捨てたことを記録する。個人利用なので UI での解決は作らない。
+- secret はサーバーに送らない。
+
+### 7.2 ハブアプリ
+
+- 端末登録：QR を読み取り、`/api/devices/enroll` で端末トークンを得て、Android Keystore で暗号化して保存する。
+- 同期：アプリ起動時、定期実行（WorkManager、目安15分以上）、ContentProvider への書き込み時に `/api/sync` を呼ぶ。
+- ContentProvider：
+  - authority は `{ハブのパッケージ名}.settings`。
+  - URI は `content://{authority}/apps/{appId}`。読み取りは JSON の Bundle（`call()`）で、書き込みも `call()` で行う。
+  - 変更は `ContentResolver.notifyChange` で各アプリに通知する。
+- 権限：`{ハブのパッケージ名}.permission.SETTINGS`（`protectionLevel="signature"`）。
+  - **SDK 側のマニフェストにも同じ `<permission>` を宣言する**。どのアプリが先に入っても権限が成立するようにするため（同じ鍵なので重複宣言できる）。
+- 版の表示：自作アプリのパッケージ名を `<queries>` に列挙し、インストール済みと最新の versionCode を並べる。古いものには DL リンクを出す（インストールは手動。D1）。
+- ハブ自身も appdist で配布する。
+
+### 7.3 SDK のハブ連携
+
+- ハブがあれば、ContentProvider を読み書きの正本にし、DataStore はキャッシュとして使う。
+- ハブがない、または権限がなければ、ローカルだけで動く（Phase 2 と同じ挙動）。
+- `device` と `secret` は常にローカルに置く。
+
+### 7.4 完了条件
+
+- 2台の端末で、片方の synced 設定の変更が、もう片方に次の同期で反映される。
+- 端末を失効すると、その端末トークンでの同期が 401 になる。
+- ハブを入れていない端末でも、SDK を組み込んだアプリが通常どおり動く。
+
+## 8. 未決事項（実装前に所有者へ確認する）
+
+1. 自作アプリのパッケージ名の接頭辞（例：`net.<所有者ドメイン>.*`）と、ハブアプリのパッケージ名。**登録後は変更できない。**
+2. minSdk（手持ち端末の最も古い Android バージョンで決める）。
+3. Windows 用の自作アプリ（Rust 製など）も設定同期の対象にするか。対象にするなら、§6.3 のファイル形式を言語に依存しない仕様として独立させ、Rust のクライアントを別に作る。
+4. 端末ごとに ntfy の購読ユーザーを分けるか（現状は共通の `phone` ユーザー）。
+5. 設定 API を appdist に同居させるか、別サービスにするか（現案は同居）。
+6. 設定 SDK の配布方法：自前の Maven リポジトリ（Forgejo / GitHub Packages）か、各アプリから Git の submodule や composite build で参照するか。
+
+## 9. 開発の進め方（エージェント向け）
+
+- 1タスクずつ進め、完了したら §5.8 / §6.5 / §7.4 のチェックを更新する。
+- Go：`gofmt -l .` が空、`go vet ./...` が通る、`go test ./...` が通ることを完了条件にする。
+- ローカルでの起動例：
+
+  ```sh
+  DATA_DIR=/tmp/appdist LISTEN=127.0.0.1:8088 PUBLIC_BASE_URL=http://127.0.0.1:8088 \
+  SIGNING_KEY=$(head -c32 /dev/urandom | base64) \
+  UPLOAD_TOKEN=uploadtoken-0123456789abcdef VIEW_TOKEN=viewtoken-0123456789abcdefgh \
+  go run .
+  ```
+
+- 秘密値を含む `.env`、keystore（`*.jks`、`*.keystore`）はコミットしない（`.gitignore` に入れる）。
+- 新しい依存の追加、決定事項（§2）の変更、ファイル形式（§6.3）の破壊的変更は、所有者に確認してから行う。
+- コメントとドキュメントは日本語、識別子は英語。
+
+### 変更履歴
+
+- 2026-12-20：初版。Phase 1 の実装（appdist、ntfy、publish.sh、CI の例）に合わせて作成。
+- 2026-12-20：§5.8-1 完了。`main_test.go` を追加し、テストのために `main.go` のサーバー組み立てを `newServer` / `routes` に切り出した（挙動の変更なし）。
+- 2026-12-20：§4-8 に合わせ、`meta.json` の fsync と、rename 前後のディレクトリの fsync を追加。§5.8-2 をローカルで確認し、§5.8-3 のうちローカルの ntfy での確認を済ませた。
+- 2026-12-20：ローカル確認用の `compose.local.yml` を追加。

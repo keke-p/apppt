@@ -1,0 +1,70 @@
+# 各アプリのリポジトリに .github/workflows/release.yml（Forgejo なら .forgejo/workflows/）として置く。
+# v* のタグを push すると、リリースビルド → 署名 → appdist へ公開 → ntfy 通知 まで流れる。
+#
+# 必要なシークレット:
+#   RELEASE_KEYSTORE_B64  : keystore を base64 にしたもの（base64 -w0 release.jks）
+#   RELEASE_STORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD
+#   APPDIST_URL / APPDIST_UPLOAD_TOKEN
+#   APPDIST_CERT_SHA256   : 任意（リリース鍵以外で署名された APK の誤配布防止）
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      topics:
+        description: "通知先（空なら全端末。例: apps-dev-pixel7）"
+        required: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Restore keystore
+        run: echo "${{ secrets.RELEASE_KEYSTORE_B64 }}" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Build release APK
+        env:
+          RELEASE_STORE_FILE: ${{ runner.temp }}/release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Changelog (前のタグからのコミット件名)
+        id: log
+        run: |
+          prev=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
+          range=${prev:+$prev..}HEAD
+          {
+            echo 'text<<__EOF__'
+            git log --no-merges --pretty='- %s' "$range" | head -20
+            echo '__EOF__'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish to appdist
+        env:
+          APPDIST_URL: ${{ secrets.APPDIST_URL }}
+          APPDIST_UPLOAD_TOKEN: ${{ secrets.APPDIST_UPLOAD_TOKEN }}
+          APPDIST_CERT_SHA256: ${{ secrets.APPDIST_CERT_SHA256 }}
+          # コミット件名などは env 経由で渡す（run に直接展開するとシェル注入になる）
+          CHANGELOG: ${{ steps.log.outputs.text }}
+          TOPICS: ${{ inputs.topics }}
+        run: |
+          apk=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          bash ci/publish.sh "$apk" "$CHANGELOG" "$TOPICS"
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"

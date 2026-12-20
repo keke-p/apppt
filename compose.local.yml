@@ -1,0 +1,30 @@
+# ローカル確認用の override。Traefik を外し、127.0.0.1 にだけ公開する。
+# .env は使わず、下の固定のテスト値で起動する（本番の秘密値をここに書かないこと）。
+#
+#   docker compose -p appdist-local -f compose.yml -f compose.local.yml up -d --build
+#   curl http://127.0.0.1:18080/healthz
+#   # ntfy のユーザーとトークンは README の手順 2 と同じ（`docker compose` に上と同じ -p と -f を付ける）。
+#   # 得たトークンを渡して appdist だけ作り直す:
+#   NTFY_TOKEN=tk_... docker compose -p appdist-local -f compose.yml -f compose.local.yml up -d appdist
+#   # 一覧ページ: http://127.0.0.1:18080/v/viewtoken-local-0123456789abcd/
+#   # 片付け（ボリュームとビルドしたイメージも消す）:
+#   docker compose -p appdist-local -f compose.yml -f compose.local.yml down -v --rmi local
+#
+# -p で本番とは別のプロジェクト名にして、コンテナとボリュームが混ざらないようにする。
+services:
+  appdist:
+    env_file: !reset []
+    environment:
+      PUBLIC_BASE_URL: http://127.0.0.1:18080
+      SIGNING_KEY: signingkey-local-0123456789abcdef
+      UPLOAD_TOKEN: uploadtoken-local-0123456789ab
+      VIEW_TOKEN: viewtoken-local-0123456789abcd
+      NTFY_TOKEN: ${NTFY_TOKEN:-}
+    networks: !override [internal]
+    ports: ["127.0.0.1:18080:8080"]
+  ntfy:
+    networks: !override [internal]
+    ports: ["127.0.0.1:18081:80"]
+
+networks:
+  traefik: !reset {}

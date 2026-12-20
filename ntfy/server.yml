@@ -1,0 +1,16 @@
+# ntfy サーバー設定（個人用・認証必須）
+base-url: "https://ntfy.example.net"
+listen-http: ":80"
+behind-proxy: true
+
+# 通知の保持（端末がしばらくオフラインでも、復帰時に受け取れる）
+cache-file: "/var/lib/ntfy/cache.db"
+cache-duration: "72h"
+
+# 認証: 既定はすべて拒否。ユーザーとトピック権限は README の手順で作る
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"
+enable-signup: false
+enable-login: true
+
+# APK は appdist から配るので、ntfy の添付機能（attachment-cache-dir）は設定しない＝無効のまま

@@ -1,0 +1,57 @@
+# 既存の Traefik にぶら下げる前提。
+# - ネットワーク名 "traefik"、certresolver 名 "le"、ホスト名は手元の環境に合わせて変えてください。
+# - ntfy の購読は端末から常時接続になるため、ntfy 側もインターネットから届く必要があります
+#   （WireGuard 常時接続の端末だけなら、両方 VPN の内側に置いても構いません）。
+services:
+  appdist:
+    build: .
+    image: appdist:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NTFY_URL: http://ntfy:80            # コンテナ間は内部通信
+    volumes:
+      - appdist-data:/data
+    networks: [traefik, internal]
+    depends_on: [ntfy]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik
+      - traefik.http.routers.appdist.rule=Host(`apps.example.net`)
+      - traefik.http.routers.appdist.entrypoints=websecure
+      - traefik.http.routers.appdist.tls.certresolver=le
+      - traefik.http.services.appdist.loadbalancer.server.port=8080
+      # アップロード API を自宅/VPN からだけ受け付けたい場合（CI がセルフホストランナーなら推奨）:
+      # - traefik.http.routers.appdist-api.rule=Host(`apps.example.net`) && PathPrefix(`/api/`)
+      # - traefik.http.routers.appdist-api.entrypoints=websecure
+      # - traefik.http.routers.appdist-api.tls.certresolver=le
+      # - traefik.http.routers.appdist-api.middlewares=appdist-lan
+      # - traefik.http.middlewares.appdist-lan.ipallowlist.sourcerange=192.168.0.0/16,10.0.0.0/8
+      # - traefik.http.routers.appdist-api.service=appdist
+
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    restart: unless-stopped
+    command: serve
+    environment:
+      TZ: Asia/Tokyo
+    volumes:
+      - ./ntfy/server.yml:/etc/ntfy/server.yml:ro
+      - ntfy-data:/var/lib/ntfy
+    networks: [traefik, internal]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik
+      - traefik.http.routers.ntfy.rule=Host(`ntfy.example.net`)
+      - traefik.http.routers.ntfy.entrypoints=websecure
+      - traefik.http.routers.ntfy.tls.certresolver=le
+      - traefik.http.services.ntfy.loadbalancer.server.port=80
+
+volumes:
+  appdist-data:
+  ntfy-data:
+
+networks:
+  traefik:
+    external: true
+  internal:

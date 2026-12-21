@@ -73,7 +73,7 @@
 |---|---|
 | `main.go` | 配信サーバー本体（単一ファイル、標準ライブラリのみ） |
 | `Dockerfile` | distroless nonroot（UID 65532）。`/data` は名前付きボリューム |
-| `compose.yml` | apppt だけ。Traefik のラベル付き（ホスト名などは仮の値）。外部ネットワーク `traefik` と `ntfy` に参加する（D13） |
+| `compose.yml` | apppt だけ。Traefik のラベル付き（ホスト名などは仮の値）。Traefik（host モード）からは専用ネットワーク `apppt-proxy` 経由で受け、外部ネットワーク `ntfy` にも参加する（D13） |
 | `compose.local.yml` | ローカル確認用の override。Traefik を外し、テスト値で 127.0.0.1:18080 に公開する。ntfy は含めず、共有 ntfy のローカル版（`infra/ntfy/compose.local.yml`、127.0.0.1:18081）に送る |
 | （`../infra/ntfy/`） | 共有の ntfy（このリポジトリの外。D13）。`server.yml` は認証必須（`deny-all`）、新規登録なし、キャッシュ 72 時間、添付機能なし。ユーザーの作り方と、旧構成（apppt の Compose 内の ntfy）からの移行手順はそこの README |
 | `.env.example` | 設定値の雛形 |
@@ -330,3 +330,4 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 - 2026-12-20：Phase 2 の設定 SDK を `android/settings` に実装し、ユニットテストの完了条件（§6.5 の1つ目）を満たした。残りは実アプリへの組み込み。
 - 2026-12-20：設定 SDK を Android ライブラリから Kotlin/JVM ライブラリに変えた（composite build で AGP の版が衝突するため。§6.4.1）。Context を使わない `AppSettings.create(file, ...)` を公開した。KkpNovelViewer に組み込んだ。
 - 2026-12-20：ntfy を Unbox と共有する独立した基盤にした（D13）。`compose.yml` から ntfy を外し、外部ネットワーク `ntfy` に参加するだけにした。`ntfy/server.yml` は `../infra/ntfy/` に移した。`compose.local.yml` からも ntfy を外した（ローカルでも本番と同じく共有 ntfy に送る形で確かめるため）。§8 の 4 を所有者が決定し D14 とした（ユーザーは役割ごとに `publisher`・`unbox`・`phone`・`owner`）。
+- 2026-12-22：`compose.yml` が外部ネットワーク `traefik` を前提にしていたのをやめた。本番の Traefik は `network_mode: host` で、ホストからコンテナの IP に直接つなぐため共有ネットワークは要らない。apppt 専用のネットワーク `apppt-proxy` を作り、`traefik.docker.network` でそれを指定する（infra/ntfy、Unbox と同じ形）。certresolver 名の例を本番に合わせ `myresolver` にした。

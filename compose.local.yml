@@ -23,6 +23,3 @@ services:
       NTFY_TOKEN: ${NTFY_TOKEN:-}
     networks: !override [ntfy]
     ports: ["127.0.0.1:18080:8080"]
-
-networks:
-  traefik: !reset {}

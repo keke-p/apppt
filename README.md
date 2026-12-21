@@ -66,7 +66,7 @@ ntfy アプリはサーバー1つにユーザーを1人しか登録できない�
 
 ```sh
 cp .env.example .env      # 秘密値を埋める。NTFY_TOKEN は手順 2 の publisher のトークン
-# compose.yml のホスト名・Traefik のネットワーク名・certresolver 名を環境に合わせる
+# compose.yml のホスト名・エントリポイント名・certresolver 名を手元の Traefik に合わせる
 docker compose up -d --build
 ```
 

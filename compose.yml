@@ -1,5 +1,8 @@
-# 既存の Traefik にぶら下げる前提。
-# - ネットワーク名 "traefik"、certresolver 名 "le"、ホスト名は手元の環境に合わせて変えてください。
+# 既存の Traefik（network_mode: host）の配下で公開する。
+# - Traefik はホストからコンテナの IP に直接つなぐので、Traefik と共有するネットワークは要らない。
+#   apppt 専用のネットワーク "apppt-proxy" 経由で受け、traefik.docker.network でそれを指定する
+#   （ntfy にも参加しているため、指定しないと Traefik がどちらの IP を使うか定まらない）。
+# - エントリポイント名・certresolver 名・ホスト名は手元の Traefik に合わせる。
 # - ntfy は Unbox と共有の独立した Compose（../infra/ntfy/）で動かす（SPEC D13）。先にそちらを起動して、
 #   外部ネットワーク "ntfy" を作っておくこと。apppt はそのネットワーク経由で http://ntfy:80 に送る。
 services:
@@ -12,18 +15,18 @@ services:
       NTFY_URL: http://ntfy:80            # 共有 ntfy へ、外部ネットワーク "ntfy" 経由で
     volumes:
       - apppt-data:/data
-    networks: [traefik, ntfy]
+    networks: [proxy, ntfy]
     labels:
       - traefik.enable=true
-      - traefik.docker.network=traefik
+      - traefik.docker.network=apppt-proxy   # Traefik（host モード）がつなぐネットワーク
       - traefik.http.routers.apppt.rule=Host(`apps.example.net`)
       - traefik.http.routers.apppt.entrypoints=websecure
-      - traefik.http.routers.apppt.tls.certresolver=le
+      - traefik.http.routers.apppt.tls.certresolver=myresolver
       - traefik.http.services.apppt.loadbalancer.server.port=8080
       # アップロード API を自宅/VPN からだけ受け付けたい場合（CI がセルフホストランナーなら推奨）:
       # - traefik.http.routers.apppt-api.rule=Host(`apps.example.net`) && PathPrefix(`/api/`)
       # - traefik.http.routers.apppt-api.entrypoints=websecure
-      # - traefik.http.routers.apppt-api.tls.certresolver=le
+      # - traefik.http.routers.apppt-api.tls.certresolver=myresolver
       # - traefik.http.routers.apppt-api.middlewares=apppt-lan
       # - traefik.http.middlewares.apppt-lan.ipallowlist.sourcerange=192.168.0.0/16,10.0.0.0/8
       # - traefik.http.routers.apppt-api.service=apppt
@@ -32,8 +35,8 @@ volumes:
   apppt-data:
 
 networks:
-  traefik:
-    external: true
+  proxy:
+    name: apppt-proxy   # Traefik（host モード）から apppt に届くための専用ネットワーク。Compose が作る
   ntfy:
     external: true
     name: ntfy

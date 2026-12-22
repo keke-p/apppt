@@ -24,7 +24,7 @@
 | D6 | 設定ファイルのインポート/エクスポートは、サーバーなしでも動く **最小単位** として先に作る | 移行・バックアップ・ダウングレード時の退避に単独で使える |
 | D7 | サーバーは Go。依存は標準ライブラリを優先し、追加は1つずつ理由を書いて入れる | 保守を軽くする |
 | D8 | サーバーは既存の Traefik 配下に Docker Compose で置く | 所有者の既存環境 |
-| D9 | apppt 自身の部品のパッケージ名は `net.hasumi.apppt.*`。設定 SDK は `net.hasumi.apppt.settings`、ハブアプリは `net.hasumi.apppt.hub`（2026-12-20 所有者確認済み） | 所有者のドメインから。ハブのパッケージ名は開発者認証に登録したら変えられない |
+| D9 | apppt 自身の部品のパッケージ名は `uk.mm0.apppt.*`。設定 SDK は `uk.mm0.apppt.settings`、ハブアプリは `uk.mm0.apppt.hub`（2026-12-23 所有者決定。旧 `net.hasumi.apppt.*`） | Android のパッケージ名は各区切りを英字で始める必要があり、`uk.0mm` は使えないため `uk.mm0` とした。ハブのパッケージ名は開発者認証に登録したら変えられない |
 | D10 | Android 側の minSdk は 26（Android 8.0） | 所有者の手持ち端末に合わせる。`java.time` を使える |
 | D11 | 設定 SDK はこのリポジトリの `android/` に置き、各アプリは Gradle の composite build（`includeBuild`）で参照する | 新しい基盤（Maven リポジトリ）が要らない。Maven への公開は必要になったら足す |
 | D12 | 設定ファイルの形式は、言語に依存しない仕様として `docs/settings-format.md` に定める | Windows のアプリを対象にするかは未定だが、後から対象にしても困らないようにする |
@@ -227,7 +227,7 @@ settings.importFrom(uri, includeDevice = false)    // ImportResult
 | パス | 内容 |
 |---|---|
 | `android/` | Gradle プロジェクト（composite build の参照先）。Gradle 9.7.1、Kotlin 2.2.10 |
-| `android/settings/` | 設定 SDK（`net.hasumi.apppt:settings`）。組み込み手順は `android/settings/README.md` |
+| `android/settings/` | 設定 SDK（`uk.mm0.apppt:settings`）。組み込み手順は `android/settings/README.md` |
 
 SDK は **AGP を使わない Kotlin/JVM ライブラリ** にし、Android の API（`Context`、`Uri` など）は `android.jar` をコンパイル時だけ参照して使う。
 Android ライブラリ（AGP）にすると、composite build で参照するアプリと AGP の版が少しでも違うだけで
@@ -244,7 +244,7 @@ Kotlin の版は揃えなくてよい（アプリ側は 2.1 以上）。代わ�
 // settings.gradle.kts
 includeBuild("../apppt/android")
 // app/build.gradle.kts
-dependencies { implementation("net.hasumi.apppt:settings") }
+dependencies { implementation("uk.mm0.apppt:settings") }
 ```
 
 ### 6.5 完了条件
@@ -281,15 +281,15 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 - `since` がサーバーの `rev` より大きければ全件を返す（サーバーを古いバックアップから戻した場合のため）。
 - 形式が不正な変更は、その変更だけを `rejected` に入れる。全体を拒否すると、端末の同期が止まり続けるため。
 
-### 7.3 ハブアプリ（`hub/`、`net.hasumi.apppt.hub`）
+### 7.3 ハブアプリ（`hub/`、`uk.mm0.apppt.hub`）
 
 - `android/` とは **別の Gradle ビルド** にする。`android/` は各アプリから composite build で参照されるので、AGP を使うモジュールを入れると版が衝突する（§6.4.1 と同じ理由）。
 - 端末登録：サーバーの URL、登録番号、端末名を入力して端末トークンを得る。トークンは Android Keystore の鍵で暗号化して保存する。
 - 同期：アプリからの変更の直後、ハブを開いたとき、定期実行（WorkManager、15 分以上の間隔）。
 - オフラインの変更は溜めておき、つながったときに送る。
-- ContentProvider：authority は `net.hasumi.apppt.hub.settings`、権限は `net.hasumi.apppt.hub.permission.SETTINGS`（`protectionLevel="signature"`）。
+- ContentProvider：authority は `uk.mm0.apppt.hub.settings`、権限は `uk.mm0.apppt.hub.permission.SETTINGS`（`protectionLevel="signature"`）。
   - `call("sync")`：アプリが `synced` の変更（もとにした値つき）を渡し、今の値をすべて受け取る。呼び出し元の appId は、呼び出したパッケージのものであることを確かめる。
-  - サーバーから新しい値が届いたら `content://net.hasumi.apppt.hub.settings/apps/{appId}` を `notifyChange` する。
+  - サーバーから新しい値が届いたら `content://uk.mm0.apppt.hub.settings/apps/{appId}` を `notifyChange` する。
 - 版の表示：インストール済みと最新の versionCode を並べ、古いものには DL リンクを出す（インストールは手動。D1）。アプリが増えてもハブを更新せずに済むよう、`QUERY_ALL_PACKAGES` を使う（ストアには出さないので審査の制約はない）。
 - ハブ自身も apppt で配布する。
 
@@ -349,3 +349,4 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 - 2026-12-23：本番の環境と実機で、CI からの公開、通知、インストール、上書き更新、2台の間の設定の移し替えを所有者が確認した。Phase 1（任意の §5.8-5 を除く）と Phase 2 は完了。
 - 2026-12-23：Phase 3 に着手。設計を確定し（D16・D17、§7 を全面改訂）、サーバー側（`sync.go`）を実装した。SPEC の初めの案から、保存先（SQLite → JSON）、登録方法（QR → 8 桁の番号）、同期の単位（schemaVersion を追加）、`device` スコープの扱い（サーバーに送らない）を変えた。
 - 2026-12-23：Phase 3 の SDK のハブ連携、ハブアプリ（`hub/`）、リリース CI を実装し、KkpNovelViewer のマニフェストに権限を足した。残りは実機2台での確認（手順は `docs/sync.md`）。
+- 2026-12-23：部品のパッケージ名を `net.hasumi.apppt.*` から `uk.mm0.apppt.*` に変えた（D9）。設定 SDK の座標、ハブのアプリ ID、ContentProvider の authority、権限名が変わる。旧ハブとの互換はなく、旧ハブは削除して入れ直す。ハブは 0.1.1（versionCode 2）とした。KkpNovelViewer のアプリ ID は変えない。

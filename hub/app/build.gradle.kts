@@ -5,15 +5,15 @@ plugins {
 }
 
 android {
-    namespace = "net.hasumi.apppt.hub"
+    namespace = "uk.mm0.apppt.hub"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "net.hasumi.apppt.hub"
+        applicationId = "uk.mm0.apppt.hub"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
     }
 
     // 全アプリ共通のリリース鍵（SPEC D4）。値は CI が環境変数で渡す。debug ビルドには要らない

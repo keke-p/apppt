@@ -1,4 +1,4 @@
-# apppt 設定 SDK（`net.hasumi.apppt:settings`）
+# apppt 設定 SDK（`uk.mm0.apppt:settings`）
 
 自作アプリの設定をデータクラスで宣言し、端末内に保存し、設定ファイル（`.apppt.json`）へ書き出し・取り込みする。
 サーバーやハブアプリがなくても単独で動き、ハブアプリがあれば端末間で自動同期する。ファイル形式は [docs/settings-format.md](../../docs/settings-format.md)、設計は [SPEC.md](../../SPEC.md) §6。
@@ -23,7 +23,7 @@
        id("org.jetbrains.kotlin.plugin.serialization") version "<Kotlin の版>"
    }
    dependencies {
-       implementation("net.hasumi.apppt:settings")  // 版は書かない（composite build が置き換える）
+       implementation("uk.mm0.apppt:settings")  // 版は書かない（composite build が置き換える）
    }
    ```
 
@@ -55,14 +55,14 @@ settings.update { it.copy(fontSizeSp = 18) }
 
 ### 端末間の自動同期（ハブアプリ）
 
-ハブアプリ（`net.hasumi.apppt.hub`）が入っていて、同じリリース鍵で署名されていれば、`@Synced` の設定は自動で同期される。コードの変更は要らない。マニフェストに次を足す。
+ハブアプリ（`uk.mm0.apppt.hub`）が入っていて、同じリリース鍵で署名されていれば、`@Synced` の設定は自動で同期される。コードの変更は要らない。マニフェストに次を足す。
 
 `app/src/main/AndroidManifest.xml`：
 
 ```xml
-<uses-permission android:name="net.hasumi.apppt.hub.permission.SETTINGS" />
+<uses-permission android:name="uk.mm0.apppt.hub.permission.SETTINGS" />
 <queries>
-    <package android:name="net.hasumi.apppt.hub" />
+    <package android:name="uk.mm0.apppt.hub" />
 </queries>
 ```
 
@@ -72,7 +72,7 @@ settings.update { it.copy(fontSizeSp = 18) }
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- ハブより先に入っても権限が成立するように、アプリ側でも同じものを宣言する -->
     <permission
-        android:name="net.hasumi.apppt.hub.permission.SETTINGS"
+        android:name="uk.mm0.apppt.hub.permission.SETTINGS"
         android:protectionLevel="signature" />
 </manifest>
 ```

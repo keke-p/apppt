@@ -1,6 +1,6 @@
 // apppt の Android 側（設定 SDK など）。各アプリからは composite build で参照する:
 //   settings.gradle.kts:  includeBuild("../apppt/android")
-//   app/build.gradle.kts: implementation("net.hasumi.apppt:settings")
+//   app/build.gradle.kts: implementation("uk.mm0.apppt:settings")
 pluginManagement {
     repositories {
         google()

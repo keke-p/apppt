@@ -1,6 +1,6 @@
 # 端末間の設定同期を始める
 
-ハブアプリ（`net.hasumi.apppt.hub`）を入れた端末どうしで、自作アプリの設定（`@Synced` のもの）を自動で揃える。
+ハブアプリ（`uk.mm0.apppt.hub`）を入れた端末どうしで、自作アプリの設定（`@Synced` のもの）を自動で揃える。
 設計は [SPEC.md](../SPEC.md) §7、アプリへの組み込みは [android/settings/README.md](../android/settings/README.md) の「端末間の自動同期」。
 
 ## 1. サーバーで有効にする（1回だけ）
@@ -23,7 +23,7 @@ docker compose up -d --build
 Forgejo に apppt リポジトリのミラーを作り、Actions を有効にする（[release-ci.md](release-ci.md) の手順 4 と同じ。シークレットは登録済みのものを使う）。その後、タグを push する。
 
 ```sh
-git tag hub-v0.1.0 && git push origin hub-v0.1.0
+git tag hub-v0.1.1 && git push origin hub-v0.1.1
 ```
 
 更新するときは `hub/app/build.gradle.kts` の `versionCode` と `versionName` を上げてから、新しい `hub-v*` のタグを付ける。

@@ -9,8 +9,8 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// composite build で各アプリの "net.hasumi.apppt:settings" をこのプロジェクトに置き換えるための座標
-group = "net.hasumi.apppt"
+// composite build で各アプリの "uk.mm0.apppt:settings" をこのプロジェクトに置き換えるための座標
+group = "uk.mm0.apppt"
 version = "0.1.0"
 
 /** コンパイルに使う Android の API レベル。使う API はどれも minSdk 26 以前からあるもの */

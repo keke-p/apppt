@@ -4,10 +4,10 @@
 
     <!-- 同じリリース鍵で署名したアプリだけが設定を読み書きできる。各アプリの release 版でも同じものを宣言する -->
     <permission
-        android:name="net.hasumi.apppt.hub.permission.SETTINGS"
+        android:name="uk.mm0.apppt.hub.permission.SETTINGS"
         android:protectionLevel="signature" />
 
-    <uses-permission android:name="net.hasumi.apppt.hub.permission.SETTINGS" />
+    <uses-permission android:name="uk.mm0.apppt.hub.permission.SETTINGS" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 自作アプリのインストール済みの版を調べる。アプリが増えてもハブを更新せずに済むように、一覧を持たない -->
@@ -44,8 +44,8 @@
 
         <provider
             android:name=".SettingsProvider"
-            android:authorities="net.hasumi.apppt.hub.settings"
+            android:authorities="uk.mm0.apppt.hub.settings"
             android:exported="true"
-            android:permission="net.hasumi.apppt.hub.permission.SETTINGS" />
+            android:permission="uk.mm0.apppt.hub.permission.SETTINGS" />
     </application>
 </manifest>

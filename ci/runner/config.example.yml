@@ -1,0 +1,15 @@
+# cp config.example.yml config.yml して uuid と token を埋める（config.yml は git に入らない）
+log:
+  level: info
+runner:
+  capacity: 1          # Gradle はメモリを使うので同時に1つだけ
+  timeout: 1h
+container:
+  force_pull: false    # apppt-android-ci はこのホストで作ったイメージなので、取りに行かない
+server:
+  connections:
+    forgejo:
+      url: https://forgejo.example.net/
+      uuid: ""
+      token: ""
+      labels: ["android:docker://apppt-android-ci:latest"]

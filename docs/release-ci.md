@@ -1,0 +1,99 @@
+# Forgejo Actions でリリースする
+
+リリースビルドは CI に統一する（SPEC D15）。普段の作業はこれだけ。
+
+1. `app/build.gradle.kts` の `versionCode` を上げ、`versionName` も更新してコミットし、push する。
+2. タグを付けて push する。
+
+```sh
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+テスト → リリース鍵で署名してビルド → apppt へ公開 → ntfy で通知、まで自動で進む。
+変更点には、前のタグからのコミット件名が入る。
+
+```
+GitHub（push 先）──ミラー──▶ Forgejo ──▶ Runner ──APK──▶ apppt ──▶ ntfy ──▶ 端末
+```
+
+コードの置き場所は GitHub のままでよい。Forgejo はミラーとして取り込み、CI だけを受け持つ。
+Forgejo をコードの置き場所にする場合は、手順 4 でミラーの代わりに普通のリポジトリを作って push する。
+
+## 1. Runner を動かす（1回だけ）
+
+Forgejo と apppt の両方に HTTPS で届き、メモリに 4 GB ほど余裕がある Docker ホストで動かす。
+
+1. Forgejo のユーザー設定 → Actions → Runners で Runner を作り、表示される UUID とトークンを控える。
+   **ユーザーの** Runner として作る（サイト全体で共有しない）。Runner は Docker ソケットを使うため、動かしたワークフローはホストの root 権限を持つのと同じになる。
+2. ビルド用イメージを作り、Runner を起動する。
+
+```sh
+git clone https://github.com/keke-p/apppt.git && cd apppt/ci/runner
+docker build -t apppt-android-ci:latest .
+cp config.example.yml config.yml && nano config.yml          # url / uuid / token を埋める
+sudo chown 1000 config.yml && sudo chmod 600 config.yml      # Runner は UID 1000 で読む
+echo "DOCKER_GID=$(stat -c %g /var/run/docker.sock)" > .env
+docker compose up -d && docker compose logs -f
+```
+
+アプリの `compileSdk` を上げたときは、`Dockerfile` の `platforms;...` を足してイメージを作り直す。
+
+## 2. シークレットを登録する（1回だけ）
+
+Forgejo の **ユーザー設定** → Actions → Secrets に登録すると、自分の全リポジトリで使える。アプリごとの登録は要らない。
+
+| 名前 | 値 |
+|---|---|
+| `RELEASE_KEYSTORE_B64` | `release.jks` を base64 にしたもの（下のコマンド） |
+| `RELEASE_STORE_PASSWORD` | キーストアのパスワード |
+| `RELEASE_KEY_ALIAS` | 鍵の別名（例：`release`） |
+| `RELEASE_KEY_PASSWORD` | 鍵のパスワード。普通は `RELEASE_STORE_PASSWORD` と同じ |
+| `APPPT_URL` | 例：`https://apps.example.net` |
+| `APPPT_UPLOAD_TOKEN` | サーバーの `.env` の `UPLOAD_TOKEN` |
+| `APPPT_CERT_SHA256` | リリース鍵の証明書の指紋（`AA:BB:...`） |
+
+```powershell
+# Windows：base64 をクリップボードに入れる（登録したらクリップボードの履歴も消す）
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\keys\release.jks")) | Set-Clipboard
+# 指紋
+& "$env:JAVA_HOME\bin\keytool" -list -v -keystore "$HOME\keys\release.jks" -alias release | Select-String 'SHA256:'
+```
+
+```sh
+# Linux
+base64 -w0 release.jks
+keytool -list -v -keystore release.jks -alias release | grep 'SHA256:'
+```
+
+シークレットは登録後に読み出せない。`release.jks` とパスワードは、必ず別の場所にもバックアップしておく。
+
+## 3. アプリに CI を入れる（アプリごとに1回）
+
+- `app/build.gradle.kts` に [README の「アプリ側の準備」](../README.md#アプリ側の準備各リポジトリ)の `signingConfigs` を入れる。
+- `ci/release.yml` を、アプリの `.forgejo/workflows/release.yml` にコピーする。中身は変えなくてよい。
+
+`apppt` を GitHub 以外から取るときは、Forgejo のユーザー設定 → Actions → Variables の `APPPT_REPO` に URL を入れる。
+
+## 4. Forgejo にミラーを作る（アプリごとに1回）
+
+1. 「＋」→ 移行（New migration）→ GitHub で、アプリのリポジトリの URL を入れ、**「ミラーにする」** を選ぶ。
+2. リポジトリの設定 → ユニットで **Actions を有効にする**。ミラーでは初めは無効になっている。
+3. リポジトリの設定で、ミラーの間隔を短くする（例：`10m`。下限は Forgejo の `[mirror] MIN_INTERVAL`）。
+
+タグを push してから CI が始まるまで、最大でこの間隔だけ待つ。すぐ始めたいときは、設定の「今すぐ同期」を押す。
+
+Actions を有効にする前に取り込まれたタグでは CI は動かない。そのときは Actions の画面から `release` を手動で実行する。
+手動実行では、`topics` に `apps-dev-pixel7` などを入れると、特定の端末にだけ通知できる。
+
+## うまくいかないとき
+
+| 症状 | 原因と対処 |
+|---|---|
+| CI が始まらない | ミラーが同期済みか、Actions が有効か、タグが `v` で始まるかを確認する |
+| 「待機中」のまま進まない | Runner が動いていないか、ラベル `android` が無い。`docker compose logs` を見る |
+| `error: secret ... is not set` | その名前のシークレットが未登録（手順 2） |
+| `this versionCode already exists` | `versionCode` を上げ忘れている。上げてコミットし、新しいタグを付ける |
+| `APK is not signed with the release key` | `APPPT_CERT_SHA256` と署名した鍵が違う |
+| `Failed to find target with hash string 'android-NN'` | ビルド用イメージにその SDK が無い（手順 1 の最後） |
+
+CI が使えないときは、[Windows から手で公開する](build-windows.md#ci-が使えないときに手で公開する)。

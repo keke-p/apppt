@@ -30,6 +30,7 @@
 | D12 | 設定ファイルの形式は、言語に依存しない仕様として `docs/settings-format.md` に定める | Windows のアプリを対象にするかは未定だが、後から対象にしても困らないようにする |
 | D13 | ntfy は apppt の Compose に含めず、Unbox（個人用 Web メール）と共有する **独立した基盤**（`/home/keke/git/infra/ntfy/` の Compose）として動かす。apppt は外部ネットワーク `ntfy` に参加し、`http://ntfy:80` に送る（2026-12-20 所有者合意） | ntfy アプリは同じサーバーのトピックを1本の常時接続で受けるため、サーバーを1つにすれば通知元が増えても端末の電池負担が増えない。アプリどうしは直接つながず、共有するのは ntfy だけ。詳細は Unbox の SPEC 第8章「届け方」 |
 | D14 | ntfy のユーザーは役割ごとに分け、端末ごとには分けない：`publisher`（`apps-*` 書き込み、apppt）、`unbox`（`mail-*` 書き込み、Unbox）、`phone`（`apps-*` 読み取り、全端末）、`owner`（`apps-*` と `mail-*` 読み取り、持ち歩くスマホだけ）。ntfy アプリはサーバー1つにユーザー1人なので、メールを受ける端末は `phone` の代わりに `owner` を登録する（2026-12-20 所有者合意） | メールの差出人・件名を読めるのを `owner` の端末に限る。端末ごとのユーザーは約10台では管理の手間に見合わない |
+| D15 | リリースビルドは **Forgejo Actions**（自前の Runner）に統一する。コードの置き場所は GitHub のままにでき、Forgejo はミラーとして CI を受け持つ。Windows では debug ビルドまで。手元からの公開は非常用（2026-12-22 所有者合意） | リリース鍵とトークンを各 PC に置かずに済み、タグと配布物が必ず対応する。Forgejo のシークレットはユーザー単位で登録でき、アプリごとの登録が要らない |
 
 ### 外部前提：Android 開発者認証
 
@@ -78,7 +79,9 @@
 | （`../infra/ntfy/`） | 共有の ntfy（このリポジトリの外。D13）。`server.yml` は認証必須（`deny-all`）、新規登録なし、キャッシュ 72 時間、添付機能なし。ユーザーの作り方と、旧構成（apppt の Compose 内の ntfy）からの移行手順はそこの README |
 | `.env.example` | 設定値の雛形 |
 | `publish.sh` | aapt2 で APK を読み取って公開。`APPPT_CERT_SHA256` で署名鍵を検査 |
-| `ci/release.yml` | `v*` タグで ビルド → 署名 → 公開 する Actions の例 |
+| `ci/release.yml` | `v*` タグで動く Forgejo Actions のワークフロー。各アプリに同じものを置く。署名鍵を扱うので外部のアクション（`uses:`）は使わない |
+| `ci/release.sh` | CI の本体：テスト → 署名付きビルド → `publish.sh`。各アプリの CI が apppt の `main` から取ってくる |
+| `ci/runner/` | ビルド用イメージ（JDK 17・21、Android SDK）と Forgejo Runner の Compose |
 | `README.md` | 運用手順（セットアップ、ntfy ユーザー、端末の初期設定） |
 
 ### 5.2 API
@@ -332,3 +335,4 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 - 2026-12-20：ntfy を Unbox と共有する独立した基盤にした（D13）。`compose.yml` から ntfy を外し、外部ネットワーク `ntfy` に参加するだけにした。`ntfy/server.yml` は `../infra/ntfy/` に移した。`compose.local.yml` からも ntfy を外した（ローカルでも本番と同じく共有 ntfy に送る形で確かめるため）。§8 の 4 を所有者が決定し D14 とした（ユーザーは役割ごとに `publisher`・`unbox`・`phone`・`owner`）。
 - 2026-12-22：`compose.yml` が外部ネットワーク `traefik` を前提にしていたのをやめた。本番の Traefik は `network_mode: host` で、ホストからコンテナの IP に直接つなぐため共有ネットワークは要らない。apppt 専用のネットワーク `apppt-proxy` を作り、`traefik.docker.network` でそれを指定する（infra/ntfy、Unbox と同じ形）。certresolver 名の例を本番に合わせ `myresolver` にした。
 - 2026-12-22：Windows でのビルドと公開の手順 `docs/build-windows.md` を追加。`publish.sh` を Windows の Git Bash に対応させ（`aapt2.exe`、`apksigner.jar`、CRLF、パスの変換、日本語の値をファイル経由で渡す）、`.gitattributes` で改行を LF に固定した。Windows の実機では **未確認**。
+- 2026-12-22：リリースビルドを Forgejo Actions に統一（D15）。`ci/release.yml` を作り直し、`ci/release.sh`、`ci/runner/`、`docs/release-ci.md` を追加した。`docs/build-windows.md` は debug ビルドまでを主とし、手動公開は非常用にした。KkpNovelViewer の release をリリース鍵の署名に切り替えた（D4）。

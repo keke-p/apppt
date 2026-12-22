@@ -3,3 +3,4 @@
 *.keystore
 /apppt
 /data/
+/ci/runner/config.yml

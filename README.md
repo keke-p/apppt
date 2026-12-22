@@ -20,7 +20,10 @@ apppt は外部ネットワーク `ntfy` に参加して `http://ntfy:80` に送
 | （`~/git/infra/ntfy/`） | 共有の ntfy（compose.yml、server.yml、README）。認証必須・新規登録なし・キャッシュ 72 時間 |
 | `.env.example` | 秘密値と各種設定 |
 | `publish.sh` | APK を読んで公開＋通知（手元でも CI でも） |
-| `ci/release.yml` | タグ push で ビルド→署名→公開 する Actions 例 |
+| `ci/release.yml` / `ci/release.sh` | タグ push で テスト→ビルド→署名→公開 する Forgejo Actions のワークフローと、その本体 |
+| `ci/runner/` | リリースビルド用のイメージと Forgejo Runner の Compose |
+| `docs/release-ci.md` | CI の準備とリリースのしかた |
+| `docs/build-windows.md` | Windows の開発環境と、CI が使えないときの手動公開 |
 | `android/settings/` | 自作アプリに組み込む設定 SDK（設定の保存・書き出し・取り込み）。[README](android/settings/README.md) |
 | `docs/settings-format.md` | 設定ファイル（`.apppt.json`）の形式 |
 
@@ -82,7 +85,7 @@ docker compose up -d --build
 ## アプリ側の準備（各リポジトリ）
 
 全アプリを **同じリリース鍵** で署名する（後で設定同期の signature 権限にも使う）。
-Windows での環境づくりから公開までの手順は [docs/build-windows.md](docs/build-windows.md)。
+リリースビルドは Forgejo Actions で行う（準備と使い方は [docs/release-ci.md](docs/release-ci.md)）。Windows の開発環境は [docs/build-windows.md](docs/build-windows.md)。
 
 `app/build.gradle.kts`:
 
@@ -102,7 +105,7 @@ android {
 }
 ```
 
-`publish.sh` を各リポジトリの `ci/` にコピーし、`ci/release.yml` を `.github/workflows/`（Forgejo は `.forgejo/workflows/`）に置く。
+`ci/release.yml` を各リポジトリの `.forgejo/workflows/release.yml` にコピーする。処理の本体は `ci/release.sh` と `publish.sh` で、CI が apppt リポジトリから取ってくる。
 `versionCode` はリリースごとに必ず上げる。
 
 `APPPT_CERT_SHA256` には次で得た値を入れておくと、debug 鍵で署名した APK の誤配布をスクリプトが止める:

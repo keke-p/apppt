@@ -1,0 +1,13 @@
+# Android のリリースビルドを動かす Forgejo Runner。準備は docs/release-ci.md。
+#
+# Docker ソケットを渡すので、この Runner で動くワークフローは実質このホストの root 権限を持つ。
+# 自分のリポジトリ専用にし、他人が push できるリポジトリや Forgejo 全体では共有しないこと。
+services:
+  runner:
+    image: data.forgejo.org/forgejo/runner:13
+    restart: unless-stopped
+    command: forgejo-runner -c /config.yml daemon
+    group_add: ["${DOCKER_GID:?.env に DOCKER_GID を書く（stat -c %g /var/run/docker.sock）}"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./config.yml:/config.yml:ro

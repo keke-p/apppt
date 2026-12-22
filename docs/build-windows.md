@@ -1,7 +1,7 @@
-# Windows で自作アプリをビルドして apppt に公開する
+# Windows で自作アプリを開発する
 
-普段の開発（debug ビルド）は Android Studio、リリースビルドと公開は **Git Bash** で行う。
-手順 1〜3 は PC ごとに1回、手順 4 はアプリごとに1回、手順 5 はリリースのたびに行う。
+Windows では debug ビルドまでを行う。リリースは、タグを push すると CI がビルドして公開する（[release-ci.md](release-ci.md)）。
+そのため、普段の PC にリリース鍵やトークンを置く必要はない。
 
 ## 1. 必要なものを入れる（PowerShell）
 
@@ -42,7 +42,22 @@ git clone https://github.com/keke-p/KkpNovelViewer.git
 
 設定 SDK の変更を取り込むときは、`apppt` 側でも `git pull` する。
 
-## 3. リリース鍵と秘密値を置く
+## 3. 開発してリリースする
+
+Android Studio でアプリのフォルダ（例：`C:\dev\KkpNovelViewer`）を開き、普段どおり debug ビルドで開発する。
+リリースするときは `versionCode` と `versionName` を上げてコミットし、タグを push する。
+
+```sh
+git push && git tag v0.2.0 && git push origin v0.2.0
+```
+
+debug 版とリリース版は署名が違うので、同じ端末で上書きし合えない。入れ替えるには一度アンインストールが必要で、**アプリ内のデータは消える**。
+
+## CI が使えないときに手で公開する
+
+非常用の手順。リリース鍵を PC に置くことになるので、終わったら `keys` フォルダを消す。
+
+### リリース鍵と秘密値を置く
 
 全アプリで同じリリース鍵を使う（SPEC D4）。**すでに作ってあれば、新しく作らずにその `release.jks` をコピーする。**
 置き場所はリポジトリの外の `C:\Users\<ユーザー名>\keys\` とする。
@@ -76,16 +91,7 @@ export APPPT_CERT_SHA256='AA:BB:...'     # 上で調べた指紋。debug 鍵の 
 
 このファイルには秘密値が平文で入る。リポジトリや、クラウドと同期するフォルダには置かない。
 
-## 4. アプリをリリース鍵で署名するようにする（アプリごとに1回）
-
-`app/build.gradle.kts` に、[README の「アプリ側の準備」](../README.md#アプリ側の準備各リポジトリ)の `signingConfigs` を入れる。
-
-debug 鍵で署名した版が端末に入っている場合、リリース鍵の版は上書きできない。一度アンインストールが必要で、**アプリ内のデータは消える**。
-設定ファイルの書き出しに対応したアプリなら、先に書き出しておく（戻るのは設定だけで、履歴などは戻らない）。
-
-> KkpNovelViewer の release は現在 debug 鍵で署名する設定なので、公開する前にこの変更が要る。
-
-## 5. リリースする（Git Bash）
+### ビルドして公開する（Git Bash）
 
 1. `app/build.gradle.kts` の `versionCode` を前回より大きくし、`versionName` も更新してコミットする。
 2. ビルドして公開する。
@@ -115,7 +121,7 @@ APPPT_NOTIFY=false bash ../apppt/publish.sh app/build/outputs/apk/release/app-re
 | `Android SDK が見つかりません` | `ANDROID_HOME` が未設定。設定後にターミナルと Android Studio を開き直す |
 | `platforms/android-35/android.jar がありません` | SDK Manager で API 35 の SDK Platform を入れる |
 | `includeBuild` の `../apppt/android` が見つからない | `apppt` がアプリと同じ階層にない（手順 2） |
-| `SigningConfig "release" is missing required property "storeFile"` | `apppt.env` を読み込んでいない。手順 5 の `eval` を同じターミナルで実行する |
-| `APK is not signed with the release key` | debug 鍵などで署名されている。手順 4 の設定と `APPPT_CERT_SHA256` を確認する |
+| `Keystore file not set for signing config release` | `apppt.env` を読み込んでいない。上の `eval` を同じターミナルで実行する |
+| `APK is not signed with the release key` | debug 鍵などで署名されている。アプリの `signingConfigs` と `APPPT_CERT_SHA256` を確認する |
 | `aapt2.exe not found` / `lib/apksigner.jar not found` | SDK Manager で Build-Tools を入れる |
-| 端末で更新できない（署名が一致しない） | 別の鍵で署名した版が入っている（手順 4） |
+| 端末で更新できない（署名が一致しない） | 別の鍵で署名した版が入っている |

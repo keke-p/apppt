@@ -130,12 +130,13 @@ $DATA_DIR/apps/{package}/{versionCode}/meta.json
 |---|---|
 | Go のビルド、`go vet`、`gofmt` | 確認済み |
 | アップロード・重複/降順の拒否・署名改ざん・期限切れ・Range・古い版の削除・一覧ページ・通知・秘密値の非出力 | `main_test.go`（`httptest`、ntfy は `httptest.Server`）で自動テスト済み。`go test -race` も通る |
-| `publish.sh` | 仮の aapt2 で確認済み |
+| `publish.sh` | 本番の CI（Forgejo Actions）から公開できることを確認済み（2026-12-23）。Windows の Git Bash での手動公開は **未確認**（模擬環境でのみ確認） |
 | Docker イメージのビルド、Compose での起動 | ローカル確認済み（Traefik を外した override で起動。名前付きボリュームに nonroot で書き込めること、`down`→`up` 後も版と ntfy ユーザーが残ることを確認。イメージは約 18 MB） |
 | 本物の ntfy への通知 | ローカルの ntfy コンテナで確認済み（README の user/access/token 手順、`phone` での受信、権限外の発行・購読・匿名購読が 403） |
-| 共有 ntfy（D13・D14） | ローカルで確認済み（2026-12-20）：旧構成のボリュームから `infra/ntfy/README.md` の移行手順で `ntfy-data` に複写し、ユーザー・トークン・キャッシュが引き継がれること、apppt が外部ネットワーク `ntfy` 経由で送れて `phone` と `owner` の両方で受信できること、`mail-*` を読めるのは `owner` だけ（他は 403）であること、`down -v` で `ntfy-data` が消えないこと。本番の移行は **未実施** |
-| Traefik 経由（TLS）での公開、端末での受信 | **未確認** |
-| 実機でのダウンロードとインストール | **未確認** |
+| 共有 ntfy（D13・D14） | ローカルで確認済み（2026-12-20）：旧構成のボリュームから `infra/ntfy/README.md` の移行手順で `ntfy-data` に複写し、ユーザー・トークン・キャッシュが引き継がれること、apppt が外部ネットワーク `ntfy` 経由で送れて `phone` と `owner` の両方で受信できること、`mail-*` を読めるのは `owner` だけ（他は 403）であること、`down -v` で `ntfy-data` が消えないこと。本番でも、端末で配布の通知を受信できることを確認（2026-12-23、所有者） |
+| Traefik 経由（TLS）での公開、端末での受信 | 確認済み（2026-12-23、所有者） |
+| 実機でのダウンロード、インストール、上書き更新 | 確認済み（2026-12-23、所有者。KkpNovelViewer の versionCode 1 → 2 を、アンインストールせず設定を残したまま更新） |
+| リリース CI（D15） | 本番で確認済み（2026-12-23）。GitHub → Forgejo のミラー → Runner → リリース鍵で署名 → 公開 |
 
 既知の制約：
 - `package` と `versionCode` は送り手（`publish.sh` の aapt2）の申告をそのまま信用し、サーバー側では APK を解析していない。
@@ -147,8 +148,8 @@ $DATA_DIR/apps/{package}/{versionCode}/meta.json
 
 1. ~~`main_test.go` を追加：§4 の 1〜5 と 8、§5.3 の検証を `httptest` で網羅する。ntfy は `httptest.Server` で代用する。~~（完了。§4 の 6 と 9 も含む。7 の定数時間比較はテストで確かめられないので、コードで確認した）
 2. ~~Docker イメージのビルドと `docker compose up` の確認。名前付きボリュームに nonroot で書き込めるかも確認する。~~（完了。ローカルで確認）
-3. 本物の ntfy を使った結合確認（`ntfy user/access/token` の手順が README どおりに通るか）。ローカルのコンテナでは確認済み。残りは本番の Traefik 配下で、外部の URL から通知・購読できるかの確認。その前に、本番の ntfy を共有の Compose（D13）に移す（手順は `../infra/ntfy/README.md` の「apppt の Compose からの移行」。ユーザーとトークンはボリュームごと引き継ぐので、`NTFY_TOKEN` と端末の登録は変わらない）。
-4. 実機1台で「通知 → DL → インストール → 上書き更新」を確認し、結果を README に反映する。
+3. ~~本物の ntfy を使った結合確認。~~（完了。ローカルのコンテナと、本番の Traefik 配下で確認）
+4. ~~実機で「通知 → DL → インストール → 上書き更新」を確認する。~~（完了。2026-12-23）
 5. （任意）サーバー側で APK を検証する：AndroidManifest のバイナリ XML から package と versionCode を読み、申告と一致しなければ 400。依存を増やすなら D7 に従って理由を書く。
 
 ## 6. Phase 2：設定のインポート/エクスポート（Kotlin SDK）
@@ -245,7 +246,7 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 ### 6.5 完了条件
 
 - ~~SDK のユニットテスト：書き出しと読み込みの往復、移行、`app` の不一致、新しすぎるスキーマ、未知のキー、secret が除外されること。~~（完了。`android/settings/src/test` に 43 件。DataStore を一時ファイルで動かし、端末間の移し替えも JVM 上で確認）
-- 既存の自作アプリ1つ（候補：縦書きテキストビューア）に組み込み、別の端末へ設定を移せることを確認する。KkpNovelViewer のブランチ `apppt-settings` に組み込み済み（設定画面からの書き出し・読み込み、旧形式からの移行、JVM 上の移し替えテスト）。**残りは実機2台での確認。**
+- ~~既存の自作アプリ1つに組み込み、別の端末へ設定を移せることを確認する。~~（完了。KkpNovelViewer に組み込み、実機2台で設定の移し替えを確認。2026-12-23）
 
 ## 7. Phase 3：設定同期（設定 API ＋ハブアプリ）
 
@@ -337,3 +338,4 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 - 2026-12-22：`compose.yml` が外部ネットワーク `traefik` を前提にしていたのをやめた。本番の Traefik は `network_mode: host` で、ホストからコンテナの IP に直接つなぐため共有ネットワークは要らない。apppt 専用のネットワーク `apppt-proxy` を作り、`traefik.docker.network` でそれを指定する（infra/ntfy、Unbox と同じ形）。certresolver 名の例を本番に合わせ `myresolver` にした。
 - 2026-12-22：Windows でのビルドと公開の手順 `docs/build-windows.md` を追加。`publish.sh` を Windows の Git Bash に対応させ（`aapt2.exe`、`apksigner.jar`、CRLF、パスの変換、日本語の値をファイル経由で渡す）、`.gitattributes` で改行を LF に固定した。Windows の実機では **未確認**。
 - 2026-12-22：リリースビルドを Forgejo Actions に統一（D15）。`ci/release.yml` を作り直し、`ci/release.sh`、`ci/runner/`、`docs/release-ci.md` を追加した。`docs/build-windows.md` は debug ビルドまでを主とし、手動公開は非常用にした。KkpNovelViewer の release をリリース鍵の署名に切り替えた（D4）。
+- 2026-12-23：本番の環境と実機で、CI からの公開、通知、インストール、上書き更新、2台の間の設定の移し替えを所有者が確認した。Phase 1（任意の §5.8-5 を除く）と Phase 2 は完了。

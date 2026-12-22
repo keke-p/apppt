@@ -8,6 +8,8 @@ services:
     restart: unless-stopped
     command: forgejo-runner -c /config.yml daemon
     group_add: ["${DOCKER_GID:?.env に DOCKER_GID を書く（stat -c %g /var/run/docker.sock）}"]
+    # Traefik と同じホストで動かし、名前で届かないときだけ（docs/release-ci.md）
+    # extra_hosts: ["forgejo.example.net:host-gateway"]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./config.yml:/config.yml:ro

@@ -5,6 +5,8 @@ runner:
   capacity: 1          # Gradle はメモリを使うので同時に1つだけ
   timeout: 1h
 container:
+  # Traefik と同じホストで動かし、名前で届かないときだけ（docs/release-ci.md）
+  # options: --add-host=forgejo.example.net:host-gateway --add-host=apps.example.net:host-gateway
   force_pull: false    # apppt-android-ci はこのホストで作ったイメージなので、取りに行かない
 server:
   connections:

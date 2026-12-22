@@ -21,6 +21,8 @@ Forgejo をコードの置き場所にする場合は、手順 4 でミラーの
 
 ## 1. Runner を動かす（1回だけ）
 
+Forgejo がまだ無ければ、先に `~/git/infra/forgejo/` で立てる（手順はそこの README）。
+
 Forgejo と apppt の両方に HTTPS で届き、メモリに 4 GB ほど余裕がある Docker ホストで動かす。
 
 1. Forgejo のユーザー設定 → Actions → Runners で Runner を作り、表示される UUID とトークンを控える。
@@ -35,6 +37,16 @@ sudo chown 1000 config.yml && sudo chmod 600 config.yml      # Runner は UID 10
 echo "DOCKER_GID=$(stat -c %g /var/run/docker.sock)" > .env
 docker compose up -d && docker compose logs -f
 ```
+
+### Forgejo や apppt に接続できないとき
+
+Runner を Traefik と同じホストで動かすと、ルーターによっては、自宅の中から自宅のグローバル IP に届かない。
+そのときは、ホスト名がホスト自身を指すようにする。Runner と、Runner が作るジョブのコンテナの両方に要る。
+
+- `compose.yml` の `extra_hosts` のコメントを外し、ホスト名を書き換える（Runner 用）。
+- `config.yml` の `options` のコメントを外し、ホスト名を書き換える（ジョブ用）。
+
+その後、`docker compose up -d --force-recreate` で作り直す。
 
 アプリの `compileSdk` を上げたときは、`Dockerfile` の `platforms;...` を足してイメージを作り直す。
 
@@ -78,9 +90,8 @@ keytool -list -v -keystore release.jks -alias release | grep 'SHA256:'
 
 1. 「＋」→ 移行（New migration）→ GitHub で、アプリのリポジトリの URL を入れ、**「ミラーにする」** を選ぶ。
 2. リポジトリの設定 → ユニットで **Actions を有効にする**。ミラーでは初めは無効になっている。
-3. リポジトリの設定で、ミラーの間隔を短くする（例：`10m`。下限は Forgejo の `[mirror] MIN_INTERVAL`）。
 
-タグを push してから CI が始まるまで、最大でこの間隔だけ待つ。すぐ始めたいときは、設定の「今すぐ同期」を押す。
+タグを push してから CI が始まるまで、最大でミラーの間隔（`infra/forgejo` の設定では 10 分）だけ待つ。すぐ始めたいときは、設定の「今すぐ同期」を押す。
 
 Actions を有効にする前に取り込まれたタグでは CI は動かない。そのときは Actions の画面から `release` を手動で実行する。
 手動実行では、`topics` に `apps-dev-pixel7` などを入れると、特定の端末にだけ通知できる。

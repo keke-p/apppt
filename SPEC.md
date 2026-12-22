@@ -82,6 +82,7 @@
 | `ci/release.yml` | `v*` タグで動く Forgejo Actions のワークフロー。各アプリに同じものを置く。署名鍵を扱うので外部のアクション（`uses:`）は使わない |
 | `ci/release.sh` | CI の本体：テスト → 署名付きビルド → `publish.sh`。各アプリの CI が apppt の `main` から取ってくる |
 | `ci/runner/` | ビルド用イメージ（JDK 17・21、Android SDK）と Forgejo Runner の Compose |
+| （`../infra/forgejo/`） | CI を受け持つ Forgejo（このリポジトリの外。D15） |
 | `README.md` | 運用手順（セットアップ、ntfy ユーザー、端末の初期設定） |
 
 ### 5.2 API

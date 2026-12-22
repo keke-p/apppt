@@ -1,7 +1,7 @@
 # apppt 設定 SDK（`net.hasumi.apppt:settings`）
 
 自作アプリの設定をデータクラスで宣言し、端末内に保存し、設定ファイル（`.apppt.json`）へ書き出し・取り込みする。
-サーバーやハブアプリがなくても単独で動く。ファイル形式は [docs/settings-format.md](../../docs/settings-format.md)、設計は [SPEC.md](../../SPEC.md) §6。
+サーバーやハブアプリがなくても単独で動き、ハブアプリがあれば端末間で自動同期する。ファイル形式は [docs/settings-format.md](../../docs/settings-format.md)、設計は [SPEC.md](../../SPEC.md) §6。
 
 ## 組み込み
 
@@ -52,6 +52,37 @@ settings.update { it.copy(fontSizeSp = 18) }
 - プロパティごとに `@Synced` / `@DeviceLocal` / `@Secret` のどれか1つを **必ず** 付ける。付け忘れると `create` が例外を投げる。
 - キー名はプロパティ名（`@SerialName` があればそれ）。
 - `applicationIdSuffix`（`.debug` など）を使うアプリは、`appId = "元のパッケージ名"` を渡す。渡さないと、debug 版と release 版で設定ファイルをやり取りできない。
+
+### 端末間の自動同期（ハブアプリ）
+
+ハブアプリ（`net.hasumi.apppt.hub`）が入っていて、同じリリース鍵で署名されていれば、`@Synced` の設定は自動で同期される。コードの変更は要らない。マニフェストに次を足す。
+
+`app/src/main/AndroidManifest.xml`：
+
+```xml
+<uses-permission android:name="net.hasumi.apppt.hub.permission.SETTINGS" />
+<queries>
+    <package android:name="net.hasumi.apppt.hub" />
+</queries>
+```
+
+`app/src/release/AndroidManifest.xml`（**release だけ**に置く）：
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- ハブより先に入っても権限が成立するように、アプリ側でも同じものを宣言する -->
+    <permission
+        android:name="net.hasumi.apppt.hub.permission.SETTINGS"
+        android:protectionLevel="signature" />
+</manifest>
+```
+
+`<permission>` を main に置くと、debug 鍵で署名した版が、ハブの入った端末にインストールできなくなる（同じ権限を別の鍵で宣言できないため）。
+
+- ハブが無い端末、debug 版、マニフェストに書き忘れたアプリは、これまでどおり端末の中だけで動く。
+- 同じ項目を2台で変えたときは、先にサーバーに届いた方が残る。後から加わった端末の値で、既にある値は上書きしない。
+- `schemaVersion` が違う端末どうしは同期しない。型や意味を変えるときは必ず `schemaVersion` を上げる。
+- 長く背面にいたアプリを前面に戻したときにすぐ揃えたければ、`settings.syncWithHub()` を呼ぶ。
 
 ### 書き出しと取り込み（SAF）
 

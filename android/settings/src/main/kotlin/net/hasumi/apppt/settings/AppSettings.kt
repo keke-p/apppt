@@ -12,13 +12,19 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -46,7 +52,16 @@ public class AppSettings<T> internal constructor(
     private val deviceName: () -> String?,
     private val clock: () -> Instant,
     private val log: (String) -> Unit,
+    private val hub: HubLink? = null,
+    autoSyncScope: CoroutineScope? = null,
 ) {
+    private val hubMutex = Mutex()
+    private val encodedDefault: JsonObject = codec.encode(default)
+
+    init {
+        if (hub != null && autoSyncScope != null) startHubSync(hub, autoSyncScope)
+    }
+
     /** 現在の設定。変更のたびに流れる。 */
     public val flow: Flow<T> = store.data
         .map { codec.decodeStored(it.values, default, log) }
@@ -64,7 +79,7 @@ public class AppSettings<T> internal constructor(
         store.updateData { stored ->
             val next = transform(codec.decodeStored(stored.values, default, log))
             result = next
-            stored(next)
+            stored.withValue(next)
         }
         @Suppress("UNCHECKED_CAST")
         return result as T
@@ -83,7 +98,7 @@ public class AppSettings<T> internal constructor(
             val current = codec.decodeStored(stored.values, default, log)
             val outcome = codec.import(text, current, includeDevice)
             result = outcome.result
-            if (outcome.value == null) stored else stored(outcome.value)
+            if (outcome.value == null) stored else stored.withValue(outcome.value)
         }
         return result!!
     }
@@ -115,7 +130,76 @@ public class AppSettings<T> internal constructor(
         return "${appId.substringAfterLast('.')}-$stamp$FILE_EXTENSION"
     }
 
-    private fun stored(value: T) = StoredSettings(codec.schemaVersion, codec.encode(value))
+    /**
+     * ハブアプリと設定を揃える。ハブが使えなければ何もせず false を返す。
+     *
+     * 起動時、設定を変えたとき、ハブに新しい値が届いたときには自動で行われるので、普通は呼ばなくてよい。
+     * 長く背面にいたアプリを前面に戻したときなど、すぐ揃えたいときに呼ぶ。
+     */
+    public suspend fun syncWithHub(): Boolean {
+        val link = hub ?: return false
+        return hubMutex.withLock {
+            val before = store.data.first()
+            val sent = codec.encode(codec.decodeStored(before.values, default, log))
+            val response = withContext(Dispatchers.IO) {
+                link.sync(HubRequest(codec.appId, codec.schemaVersion, pendingChanges(before)))
+            } ?: return@withLock false
+            store.updateData { stored -> applyHub(stored, sent, response.values) }
+            true
+        }
+    }
+
+    /** ハブと揃えた後に変わった synced のキー。まだハブの値を見ていないキーは、既定値のままなら送らない。 */
+    private fun pendingChanges(stored: StoredSettings): List<HubChange> {
+        val current = codec.encode(codec.decodeStored(stored.values, default))
+        return codec.scopes.filterValues { it == Scope.SYNCED }.keys.mapNotNull { key ->
+            val value = current.getValue(key)
+            val base = stored.hubValues[key]
+            when {
+                base == null -> if (value == encodedDefault[key]) null else HubChange(key, value)
+                base == value -> null
+                else -> HubChange(key, value, hasBase = true, base = base)
+            }
+        }
+    }
+
+    /** ハブの値 [values] を反映する。[sent] を送った後にアプリが変えたキーは残し、次の同期で送る。 */
+    private fun applyHub(stored: StoredSettings, sent: JsonObject, values: JsonObject): StoredSettings {
+        val known = values.filterKeys { codec.scopes[it] == Scope.SYNCED }
+        val now = codec.decodeStored(stored.values, default)
+        val nowEncoded = codec.encode(now)
+        val incoming = known.filter { (key, value) -> nowEncoded[key] == sent[key] && nowEncoded[key] != value }
+        val hubValues = JsonObject(stored.hubValues + known)
+        if (incoming.isEmpty()) return stored.copy(hubValues = hubValues)
+        val merged = codec.merge(now, incoming.toList())
+        merged.rejected.forEach { (key, why) -> log("value of '$key' from the hub ignored: $why") }
+        return stored.withValue(merged.value).copy(hubValues = hubValues)
+    }
+
+    private fun startHubSync(link: HubLink, scope: CoroutineScope) {
+        val requests = Channel<Unit>(Channel.CONFLATED)
+        link.setListener { requests.trySend(Unit) }
+        requests.trySend(Unit) // 起動時に1回
+        scope.launch {
+            store.data.map { pendingChanges(it) }.distinctUntilChanged().collect {
+                if (it.isNotEmpty()) requests.trySend(Unit)
+            }
+        }
+        scope.launch {
+            for (request in requests) {
+                try {
+                    syncWithHub()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log("hub sync failed: $e")
+                }
+                delay(HUB_SYNC_INTERVAL_MS) // スライダーのような連続した変更をまとめる
+            }
+        }
+    }
+
+    private fun StoredSettings.withValue(value: T) = copy(schemaVersion = codec.schemaVersion, values = codec.encode(value))
 
     private fun requireResolver() =
         contentResolver ?: throw IllegalStateException("created without a Context; use exportJson / importJson instead")
@@ -159,6 +243,7 @@ public class AppSettings<T> internal constructor(
         ): AppSettings<T> {
             val app = context.applicationContext
             val resolver = app.contentResolver
+            val log: (String) -> Unit = { Log.w(TAG, it) }
             return createInternal(
                 file = File(app.filesDir, "datastore/$STORE_FILE_NAME"),
                 serializer = serializer,
@@ -173,11 +258,13 @@ public class AppSettings<T> internal constructor(
                         ?: Build.MODEL
                 },
                 clock = Instant::now,
-                log = { Log.w(TAG, it) },
+                log = log,
+                hub = ProviderHubLink(app, resolver, appId, log),
             )
         }
 
         private const val TAG = "AppptSettings"
+        private const val HUB_SYNC_INTERVAL_MS = 500L
 
         /**
          * Context を使わずに、保存ファイル [file] を指定して作る（アプリのユニットテストや、Android 以外の JVM 用）。
@@ -210,6 +297,8 @@ public class AppSettings<T> internal constructor(
             deviceName: () -> String? = { null },
             clock: () -> Instant = Instant::now,
             log: (String) -> Unit = {},
+            hub: HubLink? = null,
+            autoSync: Boolean = true,
         ): AppSettings<T> {
             val codec = SettingsCodec(serializer, schemaVersion, migrations, appId)
             val store = DataStoreFactory.create(
@@ -222,7 +311,7 @@ public class AppSettings<T> internal constructor(
                 scope = scope,
                 produceFile = { file },
             )
-            return AppSettings(codec, store, default, contentResolver, deviceName, clock, log)
+            return AppSettings(codec, store, default, contentResolver, deviceName, clock, log, hub, scope.takeIf { autoSync })
         }
 
         /** [limit] バイトを超えたら null。 */
@@ -240,11 +329,15 @@ public class AppSettings<T> internal constructor(
     }
 }
 
-/** 端末内の保存形式。`values` は全スコープの「キー → 値」（スコープはデータクラスの宣言で決まる）。 */
+/**
+ * 端末内の保存形式。`values` は全スコープの「キー → 値」（スコープはデータクラスの宣言で決まる）。
+ * `hubValues` は最後にハブと揃えた synced の値。スキーマが変わると、別の同期の単位になるので捨てる。
+ */
 @Serializable
 internal data class StoredSettings(
     val schemaVersion: Int,
     val values: JsonObject = JsonObject(emptyMap()),
+    val hubValues: JsonObject = JsonObject(emptyMap()),
 )
 
 internal class StoredSettingsSerializer(schemaVersion: Int) : Serializer<StoredSettings> {

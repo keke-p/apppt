@@ -31,6 +31,8 @@
 | D13 | ntfy は apppt の Compose に含めず、Unbox（個人用 Web メール）と共有する **独立した基盤**（`/home/keke/git/infra/ntfy/` の Compose）として動かす。apppt は外部ネットワーク `ntfy` に参加し、`http://ntfy:80` に送る（2026-12-20 所有者合意） | ntfy アプリは同じサーバーのトピックを1本の常時接続で受けるため、サーバーを1つにすれば通知元が増えても端末の電池負担が増えない。アプリどうしは直接つながず、共有するのは ntfy だけ。詳細は Unbox の SPEC 第8章「届け方」 |
 | D14 | ntfy のユーザーは役割ごとに分け、端末ごとには分けない：`publisher`（`apps-*` 書き込み、apppt）、`unbox`（`mail-*` 書き込み、Unbox）、`phone`（`apps-*` 読み取り、全端末）、`owner`（`apps-*` と `mail-*` 読み取り、持ち歩くスマホだけ）。ntfy アプリはサーバー1つにユーザー1人なので、メールを受ける端末は `phone` の代わりに `owner` を登録する（2026-12-20 所有者合意） | メールの差出人・件名を読めるのを `owner` の端末に限る。端末ごとのユーザーは約10台では管理の手間に見合わない |
 | D15 | リリースビルドは **Forgejo Actions**（自前の Runner）に統一する。コードの置き場所は GitHub のままにでき、Forgejo はミラーとして CI を受け持つ。Windows では debug ビルドまで。手元からの公開は非常用（2026-12-22 所有者合意） | リリース鍵とトークンを各 PC に置かずに済み、タグと配布物が必ず対応する。Forgejo のシークレットはユーザー単位で登録でき、アプリごとの登録が要らない |
+| D16 | 設定同期の API は apppt に同居させ、状態は SQLite ではなく1つの JSON ファイルに持つ（2026-12-23 所有者合意） | 端末は約 10 台、設定は数百件なので十分。外部依存を増やさず（D7）、中身を直接読めて、バックアップもファイル1つで済む |
+| D17 | ハブと通信するための権限と `<queries>` は、各アプリのマニフェストに書く（2026-12-23 所有者合意） | 設定 SDK は JVM ライブラリなのでマニフェストを持てない。Android ライブラリに戻すと AGP の版が衝突する（§6.4.1） |
 
 ### 外部前提：Android 開発者認証
 
@@ -60,7 +62,7 @@
 3. ダウンロード URL の署名対象は `"dl\n{package}\n{versionCode}\n{exp}"`。どれか1つでも変えたら 403。
 4. 署名が正しく期限切れなら 410。署名検証は期限判定より先に行う。
 5. `SIGNING_KEY` を変えると、発行済みのダウンロード URL はすべて無効になる。
-6. 秘密値（`SIGNING_KEY`、`UPLOAD_TOKEN`、`VIEW_TOKEN`、`NTFY_TOKEN`、ハブの端末トークン）はログ・レスポンス・通知本文に出さない。一覧ページのパスはログで `/v/***/` に伏せる。
+6. 秘密値（`SIGNING_KEY`、`UPLOAD_TOKEN`、`VIEW_TOKEN`、`NTFY_TOKEN`、`ADMIN_TOKEN`、登録番号、ハブの端末トークン）はログ・レスポンス・通知本文に出さない（例外：登録番号は発行した管理画面に、端末トークンは登録の応答に1回だけ出す）。同期する設定の値もログに出さない。一覧ページのパスはログで `/v/***/` に伏せる。
 7. トークンの比較は定数時間で行う（`subtle.ConstantTimeCompare` / `hmac.Equal`）。
 8. APK の書き込みは「一時ディレクトリに書く → fsync → rename」で原子的に行う。中途半端な版が一覧に出てはならない。
 9. 通知の失敗でアップロードを失敗させない（レスポンスの `notifyError` で知らせる）。
@@ -73,6 +75,7 @@
 | パス | 内容 |
 |---|---|
 | `main.go` | 配信サーバー本体（単一ファイル、標準ライブラリのみ） |
+| `sync.go` | 設定同期の API と端末の管理画面（§7.2） |
 | `Dockerfile` | distroless nonroot（UID 65532）。`/data` は名前付きボリューム |
 | `compose.yml` | apppt だけ。Traefik のラベル付き（ホスト名などは仮の値）。Traefik（host モード）からは専用ネットワーク `apppt-proxy` 経由で受け、外部ネットワーク `ntfy` にも参加する（D13） |
 | `compose.local.yml` | ローカル確認用の override。Traefik を外し、テスト値で 127.0.0.1:18080 に公開する。ntfy は含めず、共有 ntfy のローカル版（`infra/ntfy/compose.local.yml`、127.0.0.1:18081）に送る |
@@ -115,7 +118,7 @@ $DATA_DIR/apps/{package}/{versionCode}/meta.json
 ### 5.5 設定（環境変数）
 
 `PUBLIC_BASE_URL`、`SIGNING_KEY`（32 文字以上）、`UPLOAD_TOKEN` と `VIEW_TOKEN`（24 文字以上）は必須。
-任意：`LISTEN`（:8080）、`DATA_DIR`（/data）、`NTFY_URL`、`NTFY_TOKEN`、`NTFY_DEFAULT_TOPIC`（apps-all）、`LINK_TTL`（72h）、`PAGE_LINK_TTL`（1h）、`KEEP_VERSIONS`（5、0 なら無制限）、`MAX_UPLOAD_MB`（300）。
+任意：`ADMIN_TOKEN`（24 文字以上。未設定なら設定同期を無効にする）、`LISTEN`（:8080）、`DATA_DIR`（/data）、`NTFY_URL`、`NTFY_TOKEN`、`NTFY_DEFAULT_TOPIC`（apps-all）、`LINK_TTL`（72h）、`PAGE_LINK_TTL`（1h）、`KEEP_VERSIONS`（5、0 なら無制限）、`MAX_UPLOAD_MB`（300）。
 
 ### 5.6 ntfy の規約
 
@@ -250,51 +253,55 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 
 ## 7. Phase 3：設定同期（設定 API ＋ハブアプリ）
 
-### 7.1 サーバー（apppt に追加）
+### 7.1 考え方
 
-- 保存先を SQLite に移す（APK 本体はファイルのまま）。純 Go のドライバ（例：`modernc.org/sqlite`）の追加を想定。D7 に従い理由を記録する。
-- テーブル案：
-  - `devices(id, name, token_hash, created_at, last_seen_at, revoked_at)`
-  - `enroll_codes(code_hash, expires_at, used_at)`
-  - `settings(app, scope, device_id NULL, key, value_json, rev, updated_at, updated_by)`
-  - `rev` はサーバー全体で単調に増やす。
-- API 案：
+- 同期するのは `synced` だけ。`device` と `secret` は端末から出さない。
+- 同期の単位は **（アプリ、schemaVersion、キー）**。schemaVersion が違う設定は混ぜない。更新済みの端末とまだの端末が混在しても、互いの値を壊さないため。新しいスキーマに最初に上がった端末が、移行処理を通した値でその版の設定を作る。
+- 競合は **キー単位** で決める。変更には「もとにした値（または rev）」を付け、相手の今の値と違えば衝突とし、**先に届いていた値を採用** する。個人利用なので、解決用の UI は作らない。
+- 後から加わった端末の値で、既にある値を上書きしない（初めてのキーは「もとにした値なし」として送るので、既にあれば衝突になる）。
+- **既定値のままのキーは送らない**（一度も同期していない場合）。何も設定していない端末を先に登録しても、他の端末の設定を既定値で消さないため。
+- 値は端末からサーバーまで平文（通信は HTTPS）。同期してはいけない値は `@Secret` にする。
+
+### 7.2 サーバー（`sync.go`）
+
+- `ADMIN_TOKEN`（24 文字以上）を設定したときだけ有効。未設定なら下の API はすべて 404。
+- 保存先は `DATA_DIR/sync.json`（1ファイル、0600）。一時ファイル → fsync → rename で置き換え、保存できたときだけメモリの状態を差し替える（D16）。壊れていたら起動を止める。
+- `rev` はサーバー全体で単調に増える。
 
 | メソッド・パス | 認証 | 内容 |
 |---|---|---|
-| `POST /api/admin/enroll-codes` | 管理（`UPLOAD_TOKEN` とは別の管理トークン） | 10分間有効の登録コードを発行。QR は管理ページに表示する |
-| `POST /api/devices/enroll` | 登録コード | `{code, name}` を受けて端末トークンを返す（1回だけ表示。サーバーにはハッシュで保存） |
-| `GET /api/sync?since={rev}` | 端末トークン | 全アプリについて `since` より新しい synced 値と、自端末向けの device 値を返す |
-| `POST /api/sync` | 端末トークン | キー単位の変更を `{app, scope, key, value, baseRev}` の配列で送る。`baseRev` が古いキーは衝突として返す。それ以外は反映して新しい `rev` を返す |
-| `GET /api/releases` | 端末トークン | 各アプリの最新 versionCode と、新しく署名した DL URL（ハブのバージョン比較用） |
-| `GET /admin/` | 管理 | 端末一覧（最終同期、ハブが報告したインストール済みバージョン）、登録コードの発行、端末の失効 |
+| `GET /admin/` | Basic 認証（ユーザー名は任意、パスワードが `ADMIN_TOKEN`） | 端末の一覧（最終同期、インストール済みの版）。登録番号の発行と失効のボタン。POST は同一オリジンだけ |
+| `POST /api/devices/enroll` | 登録番号 | `{code, name}` → `{deviceId, token}`。トークンはこの1回だけ返し、サーバーには SHA-256 だけを保存する |
+| `POST /api/sync` | 端末トークン | `{since, changes:[{app, schemaVersion, key, value, baseRev}], installed:{package: versionCode}}` → `{rev, entries, conflicts, rejected}`。`entries` は `since` より新しい値と、送ったキーの今の値 |
+| `GET /api/releases` | 端末トークン | 各アプリの最新版と、新しく署名した DL URL |
 
-- 競合の扱いは **キー単位の後勝ち**。衝突として返したキーは、ハブがサーバーの値を採用し、ローカルの変更は捨てたことを記録する。個人利用なので UI での解決は作らない。
-- secret はサーバーに送らない。
+- 登録番号は数字8桁、10 分間有効、1回限り。間違いが 10 回続いたら無効にする。メモリだけに持つので、再起動でも無効になる。QR にしないのは、サーバーに QR の生成、ハブにカメラと読み取りのライブラリが要るため。URL の入力は、一覧ページのリンク（`apppt-hub://enroll?server=...`）で省ける。
+- 今の値と同じ値を送っても衝突にしない（応答が届かず送り直した場合のため）。
+- `since` がサーバーの `rev` より大きければ全件を返す（サーバーを古いバックアップから戻した場合のため）。
+- 形式が不正な変更は、その変更だけを `rejected` に入れる。全体を拒否すると、端末の同期が止まり続けるため。
 
-### 7.2 ハブアプリ
+### 7.3 ハブアプリ（`hub/`、`net.hasumi.apppt.hub`）
 
-- 端末登録：QR を読み取り、`/api/devices/enroll` で端末トークンを得て、Android Keystore で暗号化して保存する。
-- 同期：アプリ起動時、定期実行（WorkManager、目安15分以上）、ContentProvider への書き込み時に `/api/sync` を呼ぶ。
-- ContentProvider：
-  - authority は `{ハブのパッケージ名}.settings`。
-  - URI は `content://{authority}/apps/{appId}`。読み取りは JSON の Bundle（`call()`）で、書き込みも `call()` で行う。
-  - 変更は `ContentResolver.notifyChange` で各アプリに通知する。
-- 権限：`{ハブのパッケージ名}.permission.SETTINGS`（`protectionLevel="signature"`）。
-  - **SDK 側のマニフェストにも同じ `<permission>` を宣言する**。どのアプリが先に入っても権限が成立するようにするため（同じ鍵なので重複宣言できる）。
-- 版の表示：自作アプリのパッケージ名を `<queries>` に列挙し、インストール済みと最新の versionCode を並べる。古いものには DL リンクを出す（インストールは手動。D1）。
+- `android/` とは **別の Gradle ビルド** にする。`android/` は各アプリから composite build で参照されるので、AGP を使うモジュールを入れると版が衝突する（§6.4.1 と同じ理由）。
+- 端末登録：サーバーの URL、登録番号、端末名を入力して端末トークンを得る。トークンは Android Keystore の鍵で暗号化して保存する。
+- 同期：アプリからの変更の直後、ハブを開いたとき、定期実行（WorkManager、15 分以上の間隔）。
+- オフラインの変更は溜めておき、つながったときに送る。
+- ContentProvider：authority は `net.hasumi.apppt.hub.settings`、権限は `net.hasumi.apppt.hub.permission.SETTINGS`（`protectionLevel="signature"`）。
+  - `call("sync")`：アプリが `synced` の変更（もとにした値つき）を渡し、今の値をすべて受け取る。呼び出し元の appId は、呼び出したパッケージのものであることを確かめる。
+  - サーバーから新しい値が届いたら `content://net.hasumi.apppt.hub.settings/apps/{appId}` を `notifyChange` する。
+- 版の表示：インストール済みと最新の versionCode を並べ、古いものには DL リンクを出す（インストールは手動。D1）。アプリが増えてもハブを更新せずに済むよう、`QUERY_ALL_PACKAGES` を使う（ストアには出さないので審査の制約はない）。
 - ハブ自身も apppt で配布する。
 
-### 7.3 SDK のハブ連携
+### 7.4 SDK のハブ連携
 
-- ハブがあれば、ContentProvider を読み書きの正本にし、DataStore はキャッシュとして使う。
-- ハブがない、または権限がなければ、ローカルだけで動く（Phase 2 と同じ挙動）。
-- `device` と `secret` は常にローカルに置く。
+- 設定の正本は、これまでどおりアプリの DataStore。ハブとの差分を取るため、最後にハブと揃えた値も一緒に保存する。
+- ハブがない、署名が違う（debug 版など）、または権限がなければ、ローカルだけで動く（Phase 2 と同じ挙動）。
+- 権限はアプリのマニフェストで宣言する（D17）。`<permission>` の宣言は `src/release/AndroidManifest.xml` に置く。debug 鍵のアプリが同じ権限を宣言すると、ハブが入った端末にインストールできなくなるため。
 
-### 7.4 完了条件
+### 7.5 完了条件
 
 - 2台の端末で、片方の synced 設定の変更が、もう片方に次の同期で反映される。
-- 端末を失効すると、その端末トークンでの同期が 401 になる。
+- 端末を失効すると、その端末トークンでの同期が 401 になる。（サーバーはテスト済み）
 - ハブを入れていない端末でも、SDK を組み込んだアプリが通常どおり動く。
 
 ## 8. 未決事項（実装前に所有者へ確認する）
@@ -303,12 +310,12 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 2. ~~minSdk~~ → D10（26）。
 3. Windows 用の自作アプリ（Rust 製など）も設定同期の対象にするか：**未定**。形式だけは言語に依存しない仕様として独立させた（D12）。対象にするなら Rust のクライアントを別に作る。
 4. ~~端末ごとに ntfy の購読ユーザーを分けるか~~ → D14（分けない。役割ごとに `phone` と `owner`）。
-5. 設定 API を apppt に同居させるか、別サービスにするか（現案は同居）。
+5. ~~設定 API を apppt に同居させるか、別サービスにするか~~ → D16（同居）。
 6. ~~設定 SDK の配布方法~~ → D11（このリポジトリ＋composite build）。
 
 ## 9. 開発の進め方（エージェント向け）
 
-- 1タスクずつ進め、完了したら §5.8 / §6.5 / §7.4 のチェックを更新する。
+- 1タスクずつ進め、完了したら §5.8 / §6.5 / §7.5 のチェックを更新する。
 - Go：`gofmt -l .` が空、`go vet ./...` が通る、`go test ./...` が通ることを完了条件にする。
 - Android（`android/`）：`./gradlew build`（ユニットテストを含む）が通ることを完了条件にする。Android SDK の場所は `android/local.properties` の `sdk.dir` か `ANDROID_HOME` で渡す（`local.properties` はコミットしない）。
 - ローカルでの起動例：
@@ -339,3 +346,4 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 - 2026-12-22：Windows でのビルドと公開の手順 `docs/build-windows.md` を追加。`publish.sh` を Windows の Git Bash に対応させ（`aapt2.exe`、`apksigner.jar`、CRLF、パスの変換、日本語の値をファイル経由で渡す）、`.gitattributes` で改行を LF に固定した。Windows の実機では **未確認**。
 - 2026-12-22：リリースビルドを Forgejo Actions に統一（D15）。`ci/release.yml` を作り直し、`ci/release.sh`、`ci/runner/`、`docs/release-ci.md` を追加した。`docs/build-windows.md` は debug ビルドまでを主とし、手動公開は非常用にした。KkpNovelViewer の release をリリース鍵の署名に切り替えた（D4）。
 - 2026-12-23：本番の環境と実機で、CI からの公開、通知、インストール、上書き更新、2台の間の設定の移し替えを所有者が確認した。Phase 1（任意の §5.8-5 を除く）と Phase 2 は完了。
+- 2026-12-23：Phase 3 に着手。設計を確定し（D16・D17、§7 を全面改訂）、サーバー側（`sync.go`）を実装した。SPEC の初めの案から、保存先（SQLite → JSON）、登録方法（QR → 8 桁の番号）、同期の単位（schemaVersion を追加）、`device` スコープの扱い（サーバーに送らない）を変えた。

@@ -15,6 +15,7 @@ apppt は外部ネットワーク `ntfy` に参加して `http://ntfy:80` に送
 | ファイル | 役割 |
 |---|---|
 | `main.go` | 配信サーバー（Go 標準ライブラリのみ） |
+| `sync.go` | 設定同期の API と端末の管理画面（`ADMIN_TOKEN` を設定したときだけ有効） |
 | `Dockerfile` / `compose.yml` | apppt を既存 Traefik の配下で動かす。外部ネットワーク `ntfy` で共有の ntfy に送る |
 | `compose.local.yml` | Traefik なしで手元で動かす確認用（使い方はファイル先頭のコメント）。共有 ntfy のローカル版に送る |
 | （`~/git/infra/ntfy/`） | 共有の ntfy（compose.yml、server.yml、README）。認証必須・新規登録なし・キャッシュ 72 時間 |
@@ -34,6 +35,8 @@ apppt は外部ネットワーク `ntfy` に参加して `http://ntfy:80` に送
 | `POST /api/upload` | `Authorization: Bearer <UPLOAD_TOKEN>`。multipart で `apk`, `package`, `versionCode`, `versionName`, 任意で `label`, `changelog`, `topics`, `notify=false` |
 | `GET /dl/{pkg}/{versionCode}?exp=&sig=` | HMAC-SHA256 の期限付き署名 URL。改ざん→403、期限切れ→410 |
 | `GET /v/{VIEW_TOKEN}/` | 最新版一覧。開くたびに `PAGE_LINK_TTL` 有効のリンクを発行 |
+| `GET /admin/` | 端末の管理（Basic 認証。パスワードが `ADMIN_TOKEN`）。登録番号の発行、失効 |
+| `POST /api/devices/enroll`、`POST /api/sync`、`GET /api/releases` | ハブアプリ用（SPEC §7.2） |
 | `GET /healthz` | ヘルスチェック |
 
 保存先は `/data/apps/{package}/{versionCode}/{app.apk, meta.json}`。

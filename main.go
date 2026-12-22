@@ -4,8 +4,10 @@
 // - GET  /dl/{pkg}/{code}   : 期限付き署名 URL で APK を配信（?exp=...&sig=...）
 // - GET  /v/{VIEW_TOKEN}/   : 最新版一覧ページ（リンクは開くたびに新しく署名）
 // - GET  /healthz           : ヘルスチェック
+// - 設定同期と端末の管理      : sync.go
 //
-// 依存は標準ライブラリのみ。メタデータは DATA_DIR/apps/{pkg}/{code}/meta.json に保存する。
+// 依存は標準ライブラリのみ。メタデータは DATA_DIR/apps/{pkg}/{code}/meta.json、
+// 同期する設定と端末の情報は DATA_DIR/sync.json に保存する。
 package main
 
 import (
@@ -40,6 +42,7 @@ type config struct {
 	SigningKey    []byte
 	UploadToken   string
 	ViewToken     string
+	AdminToken    string        // 空なら設定同期を無効にする
 	LinkTTL       time.Duration // 通知に載せる URL の有効期限
 	PageLinkTTL   time.Duration // 一覧ページに載せる URL の有効期限
 	NtfyURL       string
@@ -71,6 +74,9 @@ type server struct {
 	mu   sync.Mutex // アップロードと削除の直列化
 	page *template.Template
 	http *http.Client
+
+	sync   *syncStore
+	enroll enrollment
 }
 
 func main() {
@@ -81,7 +87,10 @@ func main() {
 	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "apps"), 0o755); err != nil {
 		log.Fatalf("data dir: %v", err)
 	}
-	s := newServer(cfg)
+	s, err := newServer(cfg)
+	if err != nil {
+		log.Fatalf("sync store: %v", err)
+	}
 
 	log.Printf("apppt listening on %s (base %s)", cfg.Listen, cfg.PublicBaseURL)
 	srv := &http.Server{
@@ -92,12 +101,17 @@ func main() {
 	log.Fatal(srv.ListenAndServe())
 }
 
-func newServer(cfg config) *server {
+func newServer(cfg config) (*server, error) {
+	st, err := openSyncStore(filepath.Join(cfg.DataDir, "sync.json"))
+	if err != nil {
+		return nil, err
+	}
 	return &server{
+		sync: st,
 		cfg:  cfg,
 		page: template.Must(template.New("page").Funcs(template.FuncMap{"fmtTime": fmtTime, "fmtSize": fmtSize}).Parse(pageHTML)),
 		http: &http.Client{Timeout: 15 * time.Second},
-	}
+	}, nil
 }
 
 func (s *server) routes() *http.ServeMux {
@@ -106,6 +120,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/upload", s.handleUpload)
 	mux.HandleFunc("GET /dl/{pkg}/{code}", s.handleDownload)
 	mux.HandleFunc("GET /v/{token}/", s.handleIndex)
+	s.syncRoutes(mux)
 	return mux
 }
 
@@ -116,6 +131,7 @@ func loadConfig() (config, error) {
 		PublicBaseURL: strings.TrimRight(os.Getenv("PUBLIC_BASE_URL"), "/"),
 		UploadToken:   os.Getenv("UPLOAD_TOKEN"),
 		ViewToken:     os.Getenv("VIEW_TOKEN"),
+		AdminToken:    os.Getenv("ADMIN_TOKEN"),
 		NtfyURL:       strings.TrimRight(os.Getenv("NTFY_URL"), "/"),
 		NtfyToken:     os.Getenv("NTFY_TOKEN"),
 		DefaultTopic:  env("NTFY_DEFAULT_TOPIC", "apps-all"),
@@ -133,6 +149,9 @@ func loadConfig() (config, error) {
 	}
 	if len(key) < 32 || len(c.UploadToken) < 24 || len(c.ViewToken) < 24 {
 		return c, errors.New("SIGNING_KEY must be >=32 chars, UPLOAD_TOKEN and VIEW_TOKEN >=24 chars")
+	}
+	if c.AdminToken != "" && len(c.AdminToken) < 24 {
+		return c, errors.New("ADMIN_TOKEN must be >=24 chars")
 	}
 	c.SigningKey = []byte(key)
 	var err error
@@ -177,6 +196,14 @@ func (s *server) signedURL(pkg string, code int64, ttl time.Duration) string {
 
 func (s *server) indexURL() string {
 	return fmt.Sprintf("%s/v/%s/", s.cfg.PublicBaseURL, s.cfg.ViewToken)
+}
+
+// hubLink はハブアプリの登録画面を、このサーバーの URL を入れた状態で開くリンク。同期が無効なら空。
+func (s *server) hubLink() template.URL {
+	if s.cfg.AdminToken == "" {
+		return ""
+	}
+	return template.URL("apppt-hub://enroll?" + url.Values{"server": {s.cfg.PublicBaseURL}}.Encode())
 }
 
 // ---- アップロード ----
@@ -525,7 +552,7 @@ func (s *server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Robots-Tag", "noindex")
-	if err := s.page.Execute(w, map[string]any{"Apps": apps, "TTL": s.cfg.PageLinkTTL.String()}); err != nil {
+	if err := s.page.Execute(w, map[string]any{"Apps": apps, "TTL": s.cfg.PageLinkTTL.String(), "Hub": s.hubLink()}); err != nil {
 		log.Printf("template: %v", err)
 	}
 }
@@ -619,14 +646,7 @@ func logRequests(h http.Handler) http.Handler {
 	})
 }
 
-const pageHTML = `<!doctype html>
-<html lang="ja"><head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex">
-<title>アプリ一覧</title>
-<style>
-:root{color-scheme:light dark;--fg:#1d1d1f;--mut:#6e6e73;--bd:#d2d2d7;--bg:#fff;--card:#f5f5f7;--ac:#0a66c2}
+const pageCSS = `:root{color-scheme:light dark;--fg:#1d1d1f;--mut:#6e6e73;--bd:#d2d2d7;--bg:#fff;--card:#f5f5f7;--ac:#0a66c2}
 @media(prefers-color-scheme:dark){:root{--fg:#f5f5f7;--mut:#a1a1a6;--bd:#3a3a3c;--bg:#000;--card:#1c1c1e;--ac:#4ea1ff}}
 body{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:1rem;line-height:1.6}
 main{max-width:40rem;margin:0 auto}
@@ -639,7 +659,16 @@ a.btn{display:block;text-align:center;background:var(--ac);color:#fff;text-decor
 details{margin-top:.75rem;font-size:.9rem}
 details li{margin:.25rem 0}
 .foot{color:var(--mut);font-size:.8rem;text-align:center}
-</style></head><body><main>
+`
+
+const pageHTML = `<!doctype html>
+<html lang="ja"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>アプリ一覧</title>
+<style>
+` + pageCSS + `</style></head><body><main>
 <h1>アプリ一覧</h1>
 {{range .Apps}}
 <section class="app">
@@ -658,5 +687,6 @@ details li{margin:.25rem 0}
 {{else}}
 <p>まだアプリがありません。</p>
 {{end}}
+{{if .Hub}}<p class="foot"><a href="{{.Hub}}">この端末を設定同期に登録する（ハブアプリが必要）</a></p>{{end}}
 <p class="foot">リンクはこのページを開いてから {{.TTL}} 有効です。期限が切れたら再読み込みしてください。</p>
 </main></body></html>`

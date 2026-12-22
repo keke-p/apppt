@@ -20,6 +20,7 @@ services:
       SIGNING_KEY: signingkey-local-0123456789abcdef
       UPLOAD_TOKEN: uploadtoken-local-0123456789ab
       VIEW_TOKEN: viewtoken-local-0123456789abcd
+      ADMIN_TOKEN: admintoken-local-0123456789abc
       NTFY_TOKEN: ${NTFY_TOKEN:-}
     networks: !override [ntfy]
     ports: ["127.0.0.1:18080:8080"]

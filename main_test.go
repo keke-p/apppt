@@ -26,6 +26,7 @@ const (
 	testUploadToken = "uploadtoken-0123456789abcdef"
 	testViewToken   = "viewtoken-0123456789abcdefgh"
 	testNtfyToken   = "tk_ntfytoken0123456789"
+	testAdminToken  = "admintoken-0123456789abcdef"
 	testPkg         = "net.example.viewer"
 )
 
@@ -84,6 +85,7 @@ func newEnv(t *testing.T, mod func(*config)) *testEnv {
 		SigningKey:   []byte(testSigningKey),
 		UploadToken:  testUploadToken,
 		ViewToken:    testViewToken,
+		AdminToken:   testAdminToken,
 		LinkTTL:      72 * time.Hour,
 		PageLinkTTL:  time.Hour,
 		NtfyURL:      e.ntfy.URL,
@@ -99,7 +101,10 @@ func newEnv(t *testing.T, mod func(*config)) *testEnv {
 		t.Fatal(err)
 	}
 	// PublicBaseURL はテストサーバーのアドレスにしたいので、先にサーバーを立ててから埋める。
-	e.s = newServer(cfg)
+	var err error
+	if e.s, err = newServer(cfg); err != nil {
+		t.Fatal(err)
+	}
 	e.ts = httptest.NewServer(logRequests(e.s.routes()))
 	t.Cleanup(e.ts.Close)
 	e.s.cfg.PublicBaseURL = e.ts.URL
@@ -723,7 +728,7 @@ func TestSecretsNotLeaked(t *testing.T) {
 	indexBody := wantStatus(t, e.get(e.ts.URL+"/v/"+testViewToken+"/"), http.StatusOK)
 	wantStatus(t, e.upload("wrong", baseForm(2), fakeAPK(100)), http.StatusUnauthorized)
 
-	secrets := map[string]string{"SIGNING_KEY": testSigningKey, "UPLOAD_TOKEN": testUploadToken, "VIEW_TOKEN": testViewToken, "NTFY_TOKEN": testNtfyToken}
+	secrets := map[string]string{"SIGNING_KEY": testSigningKey, "UPLOAD_TOKEN": testUploadToken, "VIEW_TOKEN": testViewToken, "NTFY_TOKEN": testNtfyToken, "ADMIN_TOKEN": testAdminToken}
 	check := func(where, s string, allowed ...string) {
 		for name, v := range secrets {
 			skip := false
@@ -809,7 +814,7 @@ func TestHealthz(t *testing.T) {
 
 func TestLoadConfig(t *testing.T) {
 	set := func(kv map[string]string) {
-		for _, k := range []string{"PUBLIC_BASE_URL", "SIGNING_KEY", "UPLOAD_TOKEN", "VIEW_TOKEN", "LINK_TTL", "PAGE_LINK_TTL", "MAX_UPLOAD_MB", "KEEP_VERSIONS", "NTFY_DEFAULT_TOPIC", "NTFY_URL"} {
+		for _, k := range []string{"PUBLIC_BASE_URL", "SIGNING_KEY", "UPLOAD_TOKEN", "VIEW_TOKEN", "ADMIN_TOKEN", "LINK_TTL", "PAGE_LINK_TTL", "MAX_UPLOAD_MB", "KEEP_VERSIONS", "NTFY_DEFAULT_TOPIC", "NTFY_URL"} {
 			t.Setenv(k, kv[k])
 		}
 	}
@@ -837,6 +842,7 @@ func TestLoadConfig(t *testing.T) {
 		"short SIGNING_KEY":   {"SIGNING_KEY": strings.Repeat("k", 31)},
 		"short UPLOAD_TOKEN":  {"UPLOAD_TOKEN": strings.Repeat("u", 23)},
 		"short VIEW_TOKEN":    {"VIEW_TOKEN": strings.Repeat("v", 23)},
+		"short ADMIN_TOKEN":   {"ADMIN_TOKEN": strings.Repeat("a", 23)},
 		"missing base url":    {"PUBLIC_BASE_URL": ""},
 		"bad LINK_TTL":        {"LINK_TTL": "3days"},
 		"bad PAGE_LINK_TTL":   {"PAGE_LINK_TTL": "x"},

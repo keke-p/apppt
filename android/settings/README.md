@@ -84,6 +84,12 @@ settings.update { it.copy(fontSizeSp = 18) }
 - `schemaVersion` が違う端末どうしは同期しない。型や意味を変えるときは必ず `schemaVersion` を上げる。
 - 長く背面にいたアプリを前面に戻したときにすぐ揃えたければ、`settings.syncWithHub()` を呼ぶ。
 
+### これまでの設定を移す（SharedPreferences などから）
+
+既にあるアプリに組み込むときは、**Context 版の `create` を呼ぶ前に** 移し終える。`create` するとハブとの同期が始まるので、後から移すと、ハブから届いた値を古い値で上書きし、それがほかの端末にも広がる。
+
+Context なしの `create(file, ...)`（ハブと同期しない）で `File(context.filesDir, "datastore/${AppSettings.STORE_FILE_NAME}")` を開いて `update` し、渡した `scope` を cancel して join してから、Context 版の `create` を呼ぶ。実例：opencloud-sync の `LegacySettings` と `SettingsRepository`。
+
 ### 書き出しと取り込み（SAF）
 
 ```kotlin

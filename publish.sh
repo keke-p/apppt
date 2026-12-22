@@ -67,8 +67,15 @@ label=$(sed -nE "s/^application-label:'(.*)'$/\1/p" <<<"$badging" | head -1)
 
 if [[ -n ${APPPT_CERT_SHA256:-} ]]; then
   certs=$(print_certs | tr -d '\r' | sed -nE 's/.*certificate SHA-256 digest: ([0-9a-f]+).*/\1/p')
-  want=$(tr -d ': ' <<<"$APPPT_CERT_SHA256" | tr 'A-F' 'a-f')
-  grep -qx "$want" <<<"$certs" || { echo "error: APK is not signed with the release key" >&2; echo "$certs" >&2; exit 1; }
+  # keytool の出力行（"SHA256: AA:BB:..."）をそのまま貼った値も受け付ける
+  want=$(tr -d ':[:space:]' <<<"$APPPT_CERT_SHA256" | tr 'A-F' 'a-f' | sed -E 's/^SHa-?256//')
+  [[ $want =~ ^[0-9a-f]{64}$ ]] || { echo "error: APPPT_CERT_SHA256 is not a SHA-256 fingerprint (need 64 hex digits)" >&2; exit 1; }
+  grep -qx "$want" <<<"$certs" || {
+    echo "error: APK is not signed with the release key" >&2
+    echo "  APK certificate:   $certs" >&2
+    echo "  APPPT_CERT_SHA256: $want" >&2
+    exit 1
+  }
 fi
 
 echo "publishing ${label:-$pkg} $vname ($vcode) [$pkg]"

@@ -1,0 +1,4 @@
+# Windows で checkout しても bash が読めるよう LF に固定する（CRLF だと publish.sh が動かない）
+* text=auto eol=lf
+*.bat text eol=crlf
+*.jar binary

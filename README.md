@@ -82,6 +82,7 @@ docker compose up -d --build
 ## アプリ側の準備（各リポジトリ）
 
 全アプリを **同じリリース鍵** で署名する（後で設定同期の signature 権限にも使う）。
+Windows での環境づくりから公開までの手順は [docs/build-windows.md](docs/build-windows.md)。
 
 `app/build.gradle.kts`:
 

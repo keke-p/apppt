@@ -85,6 +85,7 @@
 | `ci/release.yml` | `v*` タグで動く Forgejo Actions のワークフロー。各アプリに同じものを置く。署名鍵を扱うので外部のアクション（`uses:`）は使わない |
 | `ci/release.sh` | CI の本体：テスト → 署名付きビルド → `publish.sh`。各アプリの CI が apppt の `main` から取ってくる |
 | `ci/runner/` | ビルド用イメージ（JDK 17・21、Android SDK）と Forgejo Runner の Compose |
+| `.forgejo/workflows/release-hub.yml` | ハブアプリのリリース（`hub-v*` のタグ） |
 | （`../infra/forgejo/`） | CI を受け持つ Forgejo（このリポジトリの外。D15） |
 | `README.md` | 運用手順（セットアップ、ntfy ユーザー、端末の初期設定） |
 
@@ -300,9 +301,9 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 
 ### 7.5 完了条件
 
-- 2台の端末で、片方の synced 設定の変更が、もう片方に次の同期で反映される。
-- 端末を失効すると、その端末トークンでの同期が 401 になる。（サーバーはテスト済み）
-- ハブを入れていない端末でも、SDK を組み込んだアプリが通常どおり動く。
+- 2台の端末で、片方の synced 設定の変更が、もう片方に次の同期で反映される。（本物のサーバーと2台分のハブの中核では自動テスト済み。**実機2台では未確認**）
+- ~~端末を失効すると、その端末トークンでの同期が 401 になる。~~（自動テスト済み）
+- ハブを入れていない端末でも、SDK を組み込んだアプリが通常どおり動く。（SDK のテスト済み。**実機では未確認**）
 
 ## 8. 未決事項（実装前に所有者へ確認する）
 
@@ -317,7 +318,7 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 
 - 1タスクずつ進め、完了したら §5.8 / §6.5 / §7.5 のチェックを更新する。
 - Go：`gofmt -l .` が空、`go vet ./...` が通る、`go test ./...` が通ることを完了条件にする。
-- Android（`android/`）：`./gradlew build`（ユニットテストを含む）が通ることを完了条件にする。Android SDK の場所は `android/local.properties` の `sdk.dir` か `ANDROID_HOME` で渡す（`local.properties` はコミットしない）。
+- Android（`android/`）：`./gradlew build`（ユニットテストを含む）が通ることを完了条件にする。ハブ（`hub/`）は `./gradlew testDebugUnitTest lintDebug` で、`APPPT_TEST_SERVER` に `go build` したサーバーのパスを渡し、本物のサーバーとの結合テスト（`ServerTest`）も動かす（渡さなければスキップする）。Android SDK の場所は `android/local.properties` の `sdk.dir` か `ANDROID_HOME` で渡す（`local.properties` はコミットしない）。
 - ローカルでの起動例：
 
   ```sh
@@ -347,3 +348,4 @@ dependencies { implementation("net.hasumi.apppt:settings") }
 - 2026-12-22：リリースビルドを Forgejo Actions に統一（D15）。`ci/release.yml` を作り直し、`ci/release.sh`、`ci/runner/`、`docs/release-ci.md` を追加した。`docs/build-windows.md` は debug ビルドまでを主とし、手動公開は非常用にした。KkpNovelViewer の release をリリース鍵の署名に切り替えた（D4）。
 - 2026-12-23：本番の環境と実機で、CI からの公開、通知、インストール、上書き更新、2台の間の設定の移し替えを所有者が確認した。Phase 1（任意の §5.8-5 を除く）と Phase 2 は完了。
 - 2026-12-23：Phase 3 に着手。設計を確定し（D16・D17、§7 を全面改訂）、サーバー側（`sync.go`）を実装した。SPEC の初めの案から、保存先（SQLite → JSON）、登録方法（QR → 8 桁の番号）、同期の単位（schemaVersion を追加）、`device` スコープの扱い（サーバーに送らない）を変えた。
+- 2026-12-23：Phase 3 の SDK のハブ連携、ハブアプリ（`hub/`）、リリース CI を実装し、KkpNovelViewer のマニフェストに権限を足した。残りは実機2台での確認（手順は `docs/sync.md`）。

@@ -24,6 +24,8 @@ apppt は外部ネットワーク `ntfy` に参加して `http://ntfy:80` に送
 | `ci/release.yml` / `ci/release.sh` | タグ push で テスト→ビルド→署名→公開 する Forgejo Actions のワークフローと、その本体 |
 | `ci/runner/` | リリースビルド用のイメージと Forgejo Runner の Compose |
 | `docs/release-ci.md` | CI の準備とリリースのしかた |
+| `hub/` | ハブアプリ（端末間の設定同期と、版の一覧）。`.forgejo/workflows/release-hub.yml` でリリースする |
+| `docs/sync.md` | 設定同期の始め方（サーバー、ハブ、端末の登録） |
 | `docs/build-windows.md` | Windows の開発環境と、CI が使えないときの手動公開 |
 | `android/settings/` | 自作アプリに組み込む設定 SDK（設定の保存・書き出し・取り込み）。[README](android/settings/README.md) |
 | `docs/settings-format.md` | 設定ファイル（`.apppt.json`）の形式 |

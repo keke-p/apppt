@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- 同じリリース鍵で署名したアプリだけが設定を読み書きできる。各アプリの release 版でも同じものを宣言する -->
+    <permission
+        android:name="net.hasumi.apppt.hub.permission.SETTINGS"
+        android:protectionLevel="signature" />
+
+    <uses-permission android:name="net.hasumi.apppt.hub.permission.SETTINGS" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 自作アプリのインストール済みの版を調べる。アプリが増えてもハブを更新せずに済むように、一覧を持たない -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
+    <!-- 端末トークンの暗号鍵は端末の外に出せないので、バックアップしても復元先で使えない -->
+    <application
+        android:name=".App"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="false"
+        android:theme="@style/Theme.Hub">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- apppt の一覧ページの「この端末を設定同期に登録する」。入力欄に URL を入れるだけで、登録はしない -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apppt-hub" android:host="enroll" />
+            </intent-filter>
+        </activity>
+
+        <provider
+            android:name=".SettingsProvider"
+            android:authorities="net.hasumi.apppt.hub.settings"
+            android:exported="true"
+            android:permission="net.hasumi.apppt.hub.permission.SETTINGS" />
+    </application>
+</manifest>

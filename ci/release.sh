@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CI でのリリース：テスト → リリース鍵で署名してビルド → apppt に公開。
-# アプリのリポジトリの直下で実行する（ci/release.yml から呼ばれる）。
+# Gradle プロジェクトの直下で実行する（ci/release.yml と .forgejo/workflows/release-hub.yml から呼ばれる）。
 #
 # 環境変数（すべて必須。TOPICS だけ任意）:
 #   RELEASE_KEYSTORE_B64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD
@@ -21,9 +21,9 @@ base64 -d <<<"$RELEASE_KEYSTORE_B64" >"$keys/release.jks"
 RELEASE_STORE_FILE="$keys/release.jks" \
   sh ./gradlew --no-daemon testDebugUnitTest assembleRelease
 
-# 変更点：前のタグからのコミット件名（最大 20 件）
+# 変更点：前のタグからのコミット件名（最大 20 件）。このディレクトリに関わるものだけ（ハブは apppt リポジトリの一部なので）
 prev=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
-changelog=$(git log --no-merges --max-count=20 --pretty='- %s' "${prev:+$prev..}HEAD")
+changelog=$(git log --no-merges --max-count=20 --pretty='- %s' "${prev:+$prev..}HEAD" -- .)
 
 apks=(app/build/outputs/apk/release/*.apk)
 [[ ${#apks[@]} -eq 1 && -f ${apks[0]} ]] || { echo "error: expected exactly one release APK" >&2; exit 1; }

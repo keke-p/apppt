@@ -1,0 +1,45 @@
+# ハブアプリ（hub/）のリリース。hub-v* のタグで動く。準備は docs/release-ci.md（各アプリの ci/release.yml と同じ）。
+#
+# 署名鍵を扱うので、外部のアクション（uses:）は使わない。
+name: release-hub
+on:
+  push:
+    tags: ["hub-v*"]
+  workflow_dispatch:
+    inputs:
+      topics:
+        description: "通知先（空なら全端末。例: apps-dev-pixel7）"
+        required: false
+        type: string
+
+jobs:
+  release:
+    runs-on: android
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        env:
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          git config --global --add safe.directory '*'
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Basic $auth" \
+            git clone --no-checkout "$REPO_URL" .
+          git checkout --detach "$SHA"
+
+      - name: Build and publish
+        working-directory: hub
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          APPPT_URL: ${{ secrets.APPPT_URL }}
+          APPPT_UPLOAD_TOKEN: ${{ secrets.APPPT_UPLOAD_TOKEN }}
+          APPPT_CERT_SHA256: ${{ secrets.APPPT_CERT_SHA256 }}
+          TOPICS: ${{ inputs.topics }}
+        run: bash ../ci/release.sh

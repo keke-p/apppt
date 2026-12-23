@@ -1,0 +1,114 @@
+# 各アプリのリポジトリで LLM に渡すプロンプト
+
+自作の Android アプリのリポジトリで、Claude Code などのコーディングエージェントにそのまま貼り付ける。
+
+- [1. apppt を組み込む](#1-apppt-を組み込む)：アプリごとに最初の1回
+- [2. リリースする](#2-リリースする)：リリースのたび
+
+## 1. apppt を組み込む
+
+```text
+このリポジトリの Android アプリに、apppt（https://github.com/keke-p/apppt）を組み込んでください。
+apppt は、自作アプリを自分の端末に配布し、設定を端末間で移し替え・同期するための仕組みです。
+目的は次の2つです。
+A. 設定の保存を apppt の設定 SDK（uk.mm0.apppt:settings）に置き換える
+B. v* タグの push で、CI（Forgejo Actions）が署名・ビルド・公開するようにする
+
+## 準備
+- apppt は、このリポジトリと同じ階層の ../apppt に置く。無ければ clone し、あれば最新か確かめる。apppt 側のファイルは変更しない。
+- 次を読んでから始める。このプロンプトと食い違うときは、apppt の文書を優先する。
+  - ../apppt/android/settings/README.md（SDK の組み込みと使い方）
+  - ../apppt/README.md の「アプリ側の準備」（署名）
+  - ../apppt/docs/release-ci.md（CI）
+  - ../apppt/ci/runner/Dockerfile（CI にある JDK と Android SDK の版）
+- 変更前に、既存のテストと debug ビルドが通ることを確かめる。
+
+## 実装の前に確認すること
+今の設定の保存箇所と、リリース版の署名方法を調べ、次をまとめて提示し、私の回答を待ってから実装する。
+1. 設定項目の一覧と、それぞれの扱いの案
+   - @Synced：全端末で揃える。1台で変えると全端末で変わる（通信量や課金に影響する項目は明記する）
+   - @DeviceLocal：端末ごと（画面の向き、端末内のパス、端末ごとに選ぶアカウントなど）
+   - @Secret：トークンやパスワード。書き出しも同期もしない
+   - 対象外：キャッシュ、前回の実行結果、履歴など、設定ではないもの。SDK に入れず、今の場所に残す
+2. リリース鍵の切り替えの影響
+   全アプリ共通のリリース鍵で署名する。今の端末に別の鍵で署名した版が入っていると上書き更新できず、アンインストールが必要になる。そのとき消えるデータを挙げる。
+3. minSdk、Kotlin などの版を上げる必要があるか
+
+applicationId は変えない。変える必要があると思ったら、理由を示して確認する。
+
+## A. 設定 SDK
+- 組み込み方、アノテーション、バージョンの条件は SDK の README に従う。SDK の AppSettings は、アプリで1つだけ作る。
+- applicationIdSuffix の有無にかかわらず、appId に元の applicationId を渡す。
+- 既存の設定は、更新後の初回起動で1回だけ移す。必ず Context 版の AppSettings.create を呼ぶ前に移し終える。後から移すと、ほかの端末の設定まで古い値で上書きする（README の「これまでの設定を移す」）。
+- 設定の値は、画面の操作だけでなく、ハブの同期やファイルの読み込みでも変わる。値の変更に伴う処理（WorkManager の再登録、通知やアラームの更新など）は、画面の操作ではなく settings.flow の変化を見て行う。
+- 設定ファイルにはアプリの想定外の値も書けるので、使うときに範囲に収める。
+- 設定画面に「ファイルに書き出す」「ファイルから読み込む」を足す（README の SAF の例）。
+- マニフェスト：<uses-permission> と <queries> は main に、<permission> は app/src/release/AndroidManifest.xml だけに置く。
+
+## B. 署名と CI
+- signingConfigs は、apppt の README のとおり RELEASE_* 環境変数から読む形にする。
+- ../apppt/ci/release.yml を .forgejo/workflows/release.yml に、内容を変えずにコピーする。
+- CI は testDebugUnitTest と assembleRelease を実行し、app/build/outputs/apk/release/ の APK がちょうど1つであることを求める。モジュール名が app でない、flavor や ABI 分割がある、などで合わないときは報告する。
+- compileSdk と build-tools が CI のイメージにあるか確かめる。build-tools は、AGP の既定の版がイメージに無ければ buildToolsVersion をイメージの版に合わせる。compileSdk が無いときは、apppt 側の変更が要ると報告する。
+- versionCode は、これまでに端末へ入れた版より大きくする。
+
+## 確認すること
+- 次のユニットテストを書く：書き出しと読み込みの往復で @DeviceLocal が上書きされないこと、旧設定の移行が1回だけ行われること、設定の変化に伴う処理が動くこと。
+- テスト、lint、debug ビルドが通ること。
+- ./gradlew :app:processReleaseMainManifest を実行し、<permission> の宣言が release だけに入ること。
+
+## 守ること
+- 鍵（*.jks、*.keystore）、パスワード、トークン、local.properties をコミットしない。ログにも出さない。既にある鍵のファイルは消さない。
+- リリース鍵やシークレットの値を私に聞かない。CI に登録済みなので、手元でリリース版に署名する必要はない。
+- README のビルド手順と設定の説明も更新する。
+- コミットはしてよい。push とタグ付けはしない。
+
+## 最後に報告すること
+- 変更した内容、設定ごとの扱い、確認できたことと、できていないこと（実機、Forgejo）
+- 私がする作業：push、Forgejo でのミラー作成と Actions の有効化（タグを付ける前に行う）、最初のタグ、端末での入れ直しの有無
+```
+
+## 2. リリースする
+
+```text
+このリポジトリの Android アプリをリリースしてください。
+- 新しい版（versionName）：未指定なら、前回からの変更を見て案を出す
+- 配布先：apppt（https://github.com/keke-p/apppt）。v* のタグを push すると、Forgejo Actions がテスト、署名、公開、端末への通知まで行う（仕組みは apppt の docs/release-ci.md）
+
+## 1. 確認
+次を確かめ、問題があれば進めずに報告する。
+- .forgejo/workflows/release.yml があり、リリースの署名が RELEASE_* 環境変数を使っている。無ければ、組み込みが先に必要と伝える。
+- 未コミットの変更がない。あれば勝手にコミットも破棄もせず、内容を示して確認する。
+- git fetch --tags をして、リリースするブランチがリモートより遅れていない。
+- 前回のタグ以降の変更。前回のタグがなければ、最初のリリースと伝える。
+
+## 2. 版を上げる
+- app/build.gradle.kts の versionCode を、前回リリースした版より大きくする（普通は +1）。前回の値は、前回のタグの時点のファイルで確かめる。既に上がっていれば、二重には上げない。
+- versionName を新しい版にし、タグ名を v<versionName> にする。同名のタグがリモートにあれば、別の版にする。
+- 前回のタグから HEAD までのコミット件名（マージを除く、新しい順に最大20件）が、そのまま端末に出る変更点になる。版を上げるコミットの件名も載るので、簡潔に書く。過去のコミットは書き換えない。
+
+## 3. テスト
+- ./gradlew testDebugUnitTest assembleDebug を実行する。設定 SDK を使うアプリでは、同じ階層に ../apppt が要る。
+- 失敗したらリリースせずに報告する。テストを飛ばしたり、無効にしたりしない。
+- 手元でリリース版の署名や公開はしない。
+
+## 4. コミットと push
+- 版の変更をコミットする。
+- push の前に、版（versionName と versionCode）、タグ名、端末に出る変更点を示し、私の確認を取る。タグを push すると、全端末に通知が届く。
+- 確認が取れたら、ブランチを push し、それが成功してからタグを付けて push する。
+  git push origin HEAD
+  git tag v<versionName> && git push origin v<versionName>
+- 認証がなくて push できないときは、実行するコマンドを示して終わる。
+- force push や、push 済みのタグの付け替え・削除はしない。
+
+## 5. 報告
+- リリースした版と、端末に出る変更点を伝える。
+- CI の結果を自分で確かめられないときは、「タグを push した」までを報告し、公開が完了したとは言わない。
+- CI が始まるまで、ミラーの間隔（最大10分ほど）待つことがある。最初のリリースでは、タグより先に Forgejo でミラーを作り、Actions を有効にしておく必要がある。後から有効にしたときは、Actions の画面から release を手動で実行する。
+
+## CI が失敗したとき
+私がログを貼ったら、apppt の docs/release-ci.md の「うまくいかないとき」と照らして原因を調べる。
+- 設定や通信が原因なら、直した後に Forgejo で再実行する。
+- コードの修正が要るなら、修正をコミットし、新しい版とタグでやり直す。
+- 鍵、パスワード、トークンの値は聞かない。ログに出ていたら、値を繰り返さずに知らせる。
+```

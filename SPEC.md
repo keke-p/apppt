@@ -353,3 +353,4 @@ dependencies { implementation("uk.mm0.apppt:settings") }
 - 2026-12-23：新しいパッケージ名（`uk.mm0.apppt.hub`）のハブと KkpNovelViewer で、設定の同期を所有者が実機で確認した。Phase 3 の完了条件の残りは、ハブを入れていない端末での動作の確認だけ（§7.5）。
 - 2026-12-23：ハブを入れていない端末でも KkpNovelViewer が通常どおり動くことを、所有者が実機で確認した。Phase 3 は完了。
 - 2026-12-24：C/C++ を含むアプリのため、ビルド用イメージに NDK 30.0.16248370、CMake 4.1.2、Meson、Ninja、pkg-config、patch を足した。
+- 2026-12-24：他の開発者のリポジトリを改造したアプリのため、Forgejo に直接 push してリリースする手順を `docs/release-ci.md` の手順 5 に足した（D15 の範囲内。ワークフローの変更なし）。

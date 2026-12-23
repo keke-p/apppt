@@ -17,7 +17,7 @@ GitHub（push 先）──ミラー──▶ Forgejo ──▶ Runner ──APK�
 ```
 
 コードの置き場所は GitHub のままでよい。Forgejo はミラーとして取り込み、CI だけを受け持つ。
-Forgejo をコードの置き場所にする場合は、手順 4 でミラーの代わりに普通のリポジトリを作って push する。
+他の開発者のリポジトリを改造したアプリなど、Forgejo に直接 push したいものは、ミラーの代わりに[普通のリポジトリを作る](#5-forgejo-に直接-push-する他の開発者のアプリを改造したときなど)。
 
 ## 1. Runner を動かす（1回だけ）
 
@@ -94,6 +94,8 @@ keytool -list -v -keystore release.jks -alias release | grep 'SHA256:'
 
 ## 4. Forgejo にミラーを作る（アプリごとに1回）
 
+Forgejo に直接 push するアプリでは、この手順の代わりに手順 5 を行う。
+
 1. 「＋」→ 移行（New migration）→ GitHub で、アプリのリポジトリの URL を入れ、**「ミラーにする」** を選ぶ。
 2. リポジトリの設定 → ユニットで **Actions を有効にする**。ミラーでは初めは無効になっている。
 
@@ -102,11 +104,43 @@ keytool -list -v -keystore release.jks -alias release | grep 'SHA256:'
 Actions を有効にする前に取り込まれたタグでは CI は動かない。そのときは Actions の画面から `release` を手動で実行する。
 手動実行では、`topics` に `apps-dev-pixel7` などを入れると、特定の端末にだけ通知できる。
 
+## 5. Forgejo に直接 push する（他の開発者のアプリを改造したときなど）
+
+ミラーは使わない。ワークフローもシークレットも、手順 2・3 のものがそのまま使える。
+
+1. Forgejo の「＋」→ 新しいリポジトリで、**空の**非公開リポジトリを作る（README などは追加しない）。Actions は初めから有効になっている。
+2. Forgejo のユーザー設定 → アプリケーションで、リポジトリの読み書き（`write:repository`）ができるアクセストークンを作る。push のとき、パスワードの代わりに使う。
+3. 手元のクローンで、元のリポジトリを `upstream`、Forgejo を `origin` にして push する。
+
+```sh
+git remote rename origin upstream
+git config remote.upstream.tagOpt --no-tags         # 元の開発者のタグを取り込まない
+git remote set-url --push upstream DISABLED         # 元のリポジトリに誤って push しない
+git remote add origin https://<Forgejo のホスト名>/<ユーザー名>/<リポジトリ名>.git
+git push -u origin HEAD
+```
+
+リリースは、版を上げてコミットした後に次を実行する。待ち時間なしで CI が始まる。
+
+```sh
+git push origin HEAD
+git tag v1.2.3-kkp.1 && git push origin v1.2.3-kkp.1
+```
+
+- **タグ名**：`v<元の版>-kkp.<番号>` のようにして、元の開発者のタグと重ならないようにする。`v` で始まれば CI は動く。
+- **`git push --tags` と `--mirror` は使わない**。元の開発者のタグまで送られ、`.forgejo/workflows/` が無い版では、元の `.github/workflows/` が動こうとする。
+- **変更点**：前のタグが無い最初のリリースと、元の更新を取り込んだリリースでは、元の開発者のコミット件名も載る（全体で最大 20 件）。
+- **元の更新の取り込み**：`git fetch upstream` の後に `git merge upstream/<ブランチ名>` とする。`versionCode` は、前に配布した版より大きくする。
+- **取り込む前に差分を見る**。ビルドのスクリプトは、リリース鍵を読める状態の CI で動く。特に `*.gradle*`、`gradle/`、`buildSrc/`、CMake や Meson のスクリプト、依存の追加に注意する。
+- **元のアプリとの共存**：`applicationId` が同じだと、配布元の署名が違うので、元のアプリの上には入らない。両方を入れたいときは `applicationId` を変える。
+- **サブモジュール**：`release.yml` はサブモジュールを取得しない。使っているアプリでは、チェックアウトの後に `git submodule update --init --recursive --depth 1` を足す。
+- **バックアップ**：Forgejo が唯一の置き場所になる。`infra/forgejo` の README の手順でバックアップを取る。
+
 ## うまくいかないとき
 
 | 症状 | 原因と対処 |
 |---|---|
-| CI が始まらない | ミラーが同期済みか、Actions が有効か、タグが `v` で始まるかを確認する |
+| CI が始まらない | ミラーが同期済みか（ミラーの場合）、Actions が有効か、タグが `v` で始まるかを確認する |
 | 「待機中」のまま進まない | Runner が動いていないか、ラベル `android` が無い。`docker compose logs` を見る |
 | `error: secret ... is not set` | その名前のシークレットが未登録（手順 2） |
 | `this versionCode already exists` | `versionCode` を上げ忘れている。上げてコミットし、新しいタグを付ける |

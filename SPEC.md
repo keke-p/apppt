@@ -84,7 +84,7 @@
 | `publish.sh` | aapt2 で APK を読み取って公開。`APPPT_CERT_SHA256` で署名鍵を検査 |
 | `ci/release.yml` | `v*` タグで動く Forgejo Actions のワークフロー。各アプリに同じものを置く。署名鍵を扱うので外部のアクション（`uses:`）は使わない |
 | `ci/release.sh` | CI の本体：テスト → 署名付きビルド → `publish.sh`。各アプリの CI が apppt の `main` から取ってくる |
-| `ci/runner/` | ビルド用イメージ（JDK 17・21、Android SDK）と Forgejo Runner の Compose |
+| `ci/runner/` | ビルド用イメージ（JDK 17・21、Android SDK・NDK、CMake、Meson）と Forgejo Runner の Compose |
 | `.forgejo/workflows/release-hub.yml` | ハブアプリのリリース（`hub-v*` のタグ） |
 | （`../infra/forgejo/`） | CI を受け持つ Forgejo（このリポジトリの外。D15） |
 | `README.md` | 運用手順（セットアップ、ntfy ユーザー、端末の初期設定） |
@@ -352,3 +352,4 @@ dependencies { implementation("uk.mm0.apppt:settings") }
 - 2026-12-23：部品のパッケージ名を `net.hasumi.apppt.*` から `uk.mm0.apppt.*` に変えた（D9）。設定 SDK の座標、ハブのアプリ ID、ContentProvider の authority、権限名が変わる。旧ハブとの互換はなく、旧ハブは削除して入れ直す。ハブは 0.1.1（versionCode 2）とした。KkpNovelViewer のアプリ ID は変えない。
 - 2026-12-23：新しいパッケージ名（`uk.mm0.apppt.hub`）のハブと KkpNovelViewer で、設定の同期を所有者が実機で確認した。Phase 3 の完了条件の残りは、ハブを入れていない端末での動作の確認だけ（§7.5）。
 - 2026-12-23：ハブを入れていない端末でも KkpNovelViewer が通常どおり動くことを、所有者が実機で確認した。Phase 3 は完了。
+- 2026-12-24：C/C++ を含むアプリのため、ビルド用イメージに NDK 30.0.16248370、CMake 4.1.2、Meson、Ninja、pkg-config、patch を足した。

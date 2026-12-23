@@ -48,7 +48,13 @@ Runner を Traefik と同じホストで動かすと、ルーターによって�
 
 その後、`docker compose up -d --force-recreate` で作り直す。
 
-アプリの `compileSdk` を上げたときは、`Dockerfile` の `platforms;...` を足してイメージを作り直す。
+アプリの `compileSdk`、NDK、CMake の版を上げたときは、`Dockerfile` の `platforms;...`、`ndk;...`、`cmake;...` を合わせてイメージを作り直す。
+Runner を動かしているホストで次を実行する。次のジョブから新しいイメージが使われるので、Runner の再起動は要らない。
+
+```sh
+cd apppt && git pull
+docker build -t apppt-android-ci:latest ci/runner
+```
 
 ## 2. シークレットを登録する（1回だけ）
 
@@ -107,5 +113,6 @@ Actions を有効にする前に取り込まれたタグでは CI は動かな�
 | `APK is not signed with the release key` | `APPPT_CERT_SHA256` と署名した鍵が違う。ログに出る2つの指紋を、手元の `release.jks` の指紋と比べる。`APK certificate` が手元と同じなら `APPPT_CERT_SHA256` を直し、違うなら `RELEASE_KEYSTORE_B64` に別の鍵が入っている |
 | `APPPT_CERT_SHA256 is not a SHA-256 fingerprint` | 指紋が途中で切れているか、SHA-1 など別の値を貼っている |
 | `Failed to find target with hash string 'android-NN'` | ビルド用イメージにその SDK が無い（手順 1 の最後） |
+| `NDK not configured`、`CMake ... was not found` | アプリの `ndkVersion` や CMake の版が、ビルド用イメージの版と違う（手順 1 の最後） |
 
 CI が使えないときは、[Windows から手で公開する](build-windows.md#ci-が使えないときに手で公開する)。
